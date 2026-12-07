@@ -8,6 +8,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   Plug,
@@ -20,6 +21,7 @@ import {
   Search,
   ChevronUp,
   ChevronDown,
+  ArrowDownToLine,
 } from "lucide-vue-next";
 import "@xterm/xterm/css/xterm.css";
 import {
@@ -40,6 +42,7 @@ import {
 const props = defineProps<{ tabId: string; active: boolean }>();
 
 const hostRef = ref<HTMLDivElement>();
+const paneRef = ref<HTMLElement>();
 const form = ref({
   host: "",
   port: 22,
@@ -418,6 +421,80 @@ function menuAction(a: "copy" | "paste" | "selectAll" | "clear" | "search") {
   if (a !== "paste") term?.focus();
 }
 
+/* ---------------- 拖文件到终端：插入本地绝对路径 ---------------- */
+
+const termHot = ref(false);
+const hotBox = ref({ top: 0, height: 0 });
+const hotCount = ref(1);
+let unlistenDrag: UnlistenFn | null = null;
+
+function insideTerm(pos?: { x: number; y: number }) {
+  const el = hostRef.value;
+  if (!pos || !el) return false;
+  const r = el.getBoundingClientRect();
+  // Tauri 给的是物理像素，先换算成 CSS 像素
+  const dpr = window.devicePixelRatio || 1;
+  const x = pos.x / dpr;
+  const y = pos.y / dpr;
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+/** 高亮层要精确盖住终端画布，而不是整个面板（工具栏得露着） */
+function setHot(on: boolean, count = 1) {
+  if (on && hostRef.value && paneRef.value) {
+    const r = hostRef.value.getBoundingClientRect();
+    const pr = paneRef.value.getBoundingClientRect();
+    hotBox.value = { top: r.top - pr.top, height: r.height };
+    hotCount.value = count;
+  }
+  termHot.value = on;
+}
+
+/** POSIX 单引号转义：路径里有空格、$、引号都不会被 shell 解释 */
+function quotePath(p: string) {
+  return `'${p.replace(/'/g, `'\\''`)}'`;
+}
+
+function insertPaths(paths: string[]) {
+  if (!paths.length) return;
+  // 走 paste，远端若开着 bracketed paste 也不会被拆成多次输入
+  term?.paste(paths.map(quotePath).join(" ") + " ");
+  term?.focus();
+}
+
+async function initDragDrop() {
+  try {
+    unlistenDrag = await getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "leave") {
+        termHot.value = false;
+        return;
+      }
+      // 没连上就没有 shell 可插入，别给假希望
+      if (!sessionId) {
+        termHot.value = false;
+        return;
+      }
+      if (p.type === "enter") {
+        setHot(insideTerm(p.position), p.paths.length);
+        return;
+      }
+      if (p.type === "over") {
+        setHot(insideTerm(p.position), hotCount.value);
+        return;
+      }
+      if (p.type === "drop") {
+        const inside = insideTerm(p.position);
+        termHot.value = false;
+        if (!inside) return;
+        insertPaths(p.paths);
+      }
+    });
+  } catch {
+    // 浏览器预览环境没有 Tauri 拖拽事件
+  }
+}
+
 async function connect(acceptFingerprint?: string) {
   if (busy.value) return;
   if (!form.value.host.trim()) {
@@ -546,6 +623,7 @@ function disconnect() {
 
 onMounted(() => {
   initTerm();
+  initDragDrop();
 });
 
 onBeforeUnmount(() => {
@@ -553,6 +631,7 @@ onBeforeUnmount(() => {
   if (sessionId) invoke("ssh_disconnect", { id: sessionId }).catch(() => {});
   unlistenData?.();
   unlistenExit?.();
+  unlistenDrag?.();
   ro?.disconnect();
   term?.dispose();
   if (store.activeTab === props.tabId) resetSftp();
@@ -560,7 +639,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="pane" :class="{ 'theme-dark': isDark }">
+  <section ref="paneRef" class="pane" :class="{ 'theme-dark': isDark }">
     <div class="panel-toolbar">
       <span class="panel-title">终端 · {{ meta?.name ?? "会话已删除" }}</span>
       <span class="sep"></span>
@@ -653,6 +732,17 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="hostRef" class="term-host" @contextmenu="openMenu"></div>
+
+    <!-- 拖文件到终端：松手把本地绝对路径粘到提示符后 -->
+    <div
+      v-if="termHot"
+      class="term-drop-hot"
+      :style="{ top: hotBox.top + 'px', height: hotBox.height + 'px' }"
+    >
+      <ArrowDownToLine :size="18" :stroke-width="1.5" class="tdh-ico" />
+      <p class="tdh-title">松手插入 {{ hotCount }} 个路径</p>
+      <p class="tdh-note">本地绝对路径会粘贴到当前命令后面，不会自动执行</p>
+    </div>
 
     <!-- 右键菜单：复制走系统剪贴板，粘贴尊重远端 bracketed paste -->
     <div v-if="menu" class="ctx-mask" @mousedown.self="menu = null" @contextmenu.prevent>
@@ -931,6 +1021,36 @@ onBeforeUnmount(() => {
   padding: 8px 0 6px 12px;
   overflow: hidden;
   background: #fdf6e3;
+}
+
+/* ---------------- 拖文件到终端 ---------------- */
+.term-drop-hot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px dashed var(--c-accent);
+  background: var(--c-accent-soft);
+  pointer-events: none;
+  text-align: center;
+}
+.tdh-ico {
+  color: var(--c-accent);
+}
+.tdh-title {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+}
+.tdh-note {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
 }
 
 /* ---------------- 终端内查找 ---------------- */
