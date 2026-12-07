@@ -1,3 +1,4 @@
+mod creds;
 mod sessions;
 mod ssh;
 
@@ -27,6 +28,9 @@ pub fn run() {
             sessions::session_upsert,
             sessions::session_delete,
             sessions::sessions_path,
+            creds::cred_save,
+            creds::cred_get,
+            creds::cred_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running coreLink");

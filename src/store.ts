@@ -12,6 +12,8 @@ export interface SessionMeta {
   host: string;
   port: number;
   user: string;
+  /** 是否把密码存入系统凭据库 */
+  savePassword?: boolean;
 }
 
 export interface TransferTask {
@@ -106,8 +108,11 @@ export async function upsertSession(meta: SessionMeta) {
 }
 
 export async function deleteSession(id: string) {
+  const meta = store.sessions.find((s) => s.id === id);
   if (store.tabs.find((t) => t.id === id)) closeTab(id);
   store.sessions = await invoke<SessionMeta[]>("session_delete", { id });
+  // 会话没了，凭据也要跟着清掉，避免留下无主密码
+  if (meta) await deleteCredential(meta);
 }
 
 export function groupsOf(sessions: SessionMeta[]) {
@@ -404,6 +409,55 @@ export async function initTransferEvents() {
   });
   } catch {
     // 纯浏览器预览下没有 Tauri 事件系统，忽略
+  }
+}
+
+// ---------------------------------------------------------------- 凭据
+
+/** 从系统凭据库取密码，没有就返回空串 */
+export async function loadCredential(meta: SessionMeta): Promise<string> {
+  try {
+    const res = await invoke<{ password: string; found: boolean }>("cred_get", {
+      host: meta.host,
+      port: meta.port,
+      user: meta.user,
+    });
+    return res.found ? res.password : "";
+  } catch {
+    return "";
+  }
+}
+
+export async function saveCredential(meta: SessionMeta, password: string) {
+  if (!password) return;
+  await invoke("cred_save", {
+    host: meta.host,
+    port: meta.port,
+    user: meta.user,
+    password,
+  });
+}
+
+export async function deleteCredential(meta: SessionMeta) {
+  try {
+    await invoke("cred_delete", { host: meta.host, port: meta.port, user: meta.user });
+  } catch {
+    // 本来就没有，忽略
+  }
+}
+
+/** 设置面板用：清掉所有会话对应的凭据，并把「记住密码」开关复位 */
+export async function clearAllCredentials() {
+  const all = [...store.sessions];
+  for (const s of all) {
+    await deleteCredential(s);
+    if (s.savePassword) {
+      try {
+        await upsertSession({ ...s, savePassword: false });
+      } catch {
+        // 会话已损坏也不阻断清理
+      }
+    }
   }
 }
 

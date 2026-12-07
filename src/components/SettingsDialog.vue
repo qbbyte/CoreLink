@@ -1,12 +1,21 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
-import { X, Copy, Check } from "lucide-vue-next";
+import { ref, watch, computed } from "vue";
+import { X, Copy, Check, KeyRound } from "lucide-vue-next";
 import { invoke } from "@tauri-apps/api/core";
-import { store } from "../store";
+import { store, clearAllCredentials } from "../store";
 
 const sessionsPath = ref("—");
 const knownPath = ref("—");
 const copied = ref("");
+const cleared = ref(false);
+
+const savedCount = computed(() => store.sessions.filter((s) => s.savePassword).length);
+
+async function clearCreds() {
+  await clearAllCredentials();
+  cleared.value = true;
+  setTimeout(() => (cleared.value = false), 1500);
+}
 
 watch(
   () => store.ui.settingsOpen,
@@ -74,9 +83,20 @@ function close() {
         </div>
 
         <p class="note">
-          密码不写入磁盘，每次连接时输入。known_hosts 为 OpenSSH 兼容格式，可直接与系统
-          ssh 客户端共用。
+          密码默认不落盘，每次连接时输入。勾选过「记住密码」的会话，密码存放在 Windows
+          凭据管理器（macOS 钥匙串 / Linux Secret Service），由系统按当前登录用户加密，
+          不写进应用自己的文件。
         </p>
+
+        <div class="sec-title">已保存的密码</div>
+        <div class="kv">
+          <span class="k">数量</span>
+          <span class="v tabular">{{ savedCount }} 个会话</span>
+          <button class="text-btn" :disabled="!savedCount" @click="clearCreds">
+            <KeyRound :size="12" :stroke-width="1.5" />
+            {{ cleared ? "已清除" : "全部清除" }}
+          </button>
+        </div>
       </div>
 
       <div class="dlg-foot">
@@ -185,6 +205,27 @@ function close() {
   font-size: var(--fs-11);
   line-height: 1.7;
   color: var(--c-text-tertiary);
+}
+.text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.text-btn:hover:not(:disabled) {
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+  background: var(--c-danger-soft);
+}
+.text-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .dlg-foot {
   display: flex;

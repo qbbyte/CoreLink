@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     pub id: String,
     pub name: String,
@@ -11,6 +12,9 @@ pub struct SessionMeta {
     pub host: String,
     pub port: u16,
     pub user: String,
+    /// 是否把密码存进系统凭据库（默认不存）
+    #[serde(default)]
+    pub save_password: bool,
 }
 
 fn base_dir() -> PathBuf {

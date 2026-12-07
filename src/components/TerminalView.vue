@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Plug } from "lucide-vue-next";
+import { Plug, KeyRound } from "lucide-vue-next";
 import "@xterm/xterm/css/xterm.css";
 import {
   store,
@@ -15,6 +15,10 @@ import {
   setTabSession,
   clearTabSession,
   setTabStatus,
+  loadCredential,
+  saveCredential,
+  deleteCredential,
+  upsertSession,
 } from "../store";
 
 const props = defineProps<{ tabId: string; active: boolean }>();
@@ -40,6 +44,8 @@ const pendingKey = ref<PendingKey | null>(null);
 const mismatch = ref<MismatchInfo | null>(null);
 /** 上一次点「信任并连接」带出去的指纹，用于识别"确认了却写不进去"的死循环 */
 const lastTriedFp = ref("");
+/** 是否记住本次密码（写入系统凭据库） */
+const remember = ref(false);
 
 let term: Terminal | null = null;
 let fit: FitAddon | null = null;
@@ -56,14 +62,39 @@ const meta = computed<SessionMeta | undefined>(() =>
 
 watch(
   () => meta.value,
-  (m) => {
+  async (m) => {
     if (sessionId) return;
     form.value.host = m?.host ?? "";
     form.value.user = m?.user ?? "";
     form.value.port = m?.port ?? 22;
+    remember.value = !!m?.savePassword;
+    // 已托管的密码直接回填，省得每次手输
+    form.value.password = "";
+    if (m?.savePassword) {
+      const saved = await loadCredential(m);
+      if (saved && !sessionId) form.value.password = saved;
+    }
   },
   { immediate: true }
 );
+
+/** 点钥匙：切换"记住密码"，并同步到会话配置（重启仍生效） */
+async function toggleRemember() {
+  const m = meta.value;
+  if (!m) return;
+  const next = !remember.value;
+  remember.value = next;
+  try {
+    if (next) {
+      if (form.value.password) await saveCredential(m, form.value.password);
+    } else {
+      await deleteCredential(m);
+    }
+    await upsertSession({ ...m, savePassword: next });
+  } catch (e: any) {
+    errMsg.value = typeof e === "string" ? e : (e?.message ?? "保存失败");
+  }
+}
 
 watch(
   () => props.active,
@@ -175,6 +206,21 @@ async function connect(acceptFingerprint?: string) {
     );
     sessionId = res.session_id;
     setTabSession(props.tabId, sessionId, res.banner);
+
+    // 勾了"记住密码"才写凭据库，且只写成功连上的密码
+    if (remember.value && form.value.password) {
+      saveCredential(
+        {
+          id: props.tabId,
+          name: meta.value?.name ?? "",
+          group: meta.value?.group ?? "",
+          host: form.value.host,
+          port: Number(form.value.port) || 22,
+          user: form.value.user,
+        },
+        form.value.password
+      ).catch(() => {});
+    }
 
     if (unlistenData) unlistenData();
     if (unlistenExit) unlistenExit();
@@ -293,6 +339,14 @@ onBeforeUnmount(() => {
         placeholder="密码"
         @keyup.enter="connect()"
       />
+      <button
+        class="key-btn"
+        :class="{ 'key-on': remember }"
+        :title="remember ? '已记住密码（存入系统凭据库），点击取消' : '记住密码（存入系统凭据库）'"
+        @click="toggleRemember"
+      >
+        <KeyRound :size="13" :stroke-width="1.5" />
+      </button>
       <button class="btn-primary btn-tiny" :disabled="busy" @click="connect()">
         {{ busy ? "连接中…" : "连接" }}
       </button>
@@ -479,6 +533,26 @@ onBeforeUnmount(() => {
 .colon {
   color: var(--c-text-tertiary);
   font-size: var(--fs-12);
+}
+
+/* 记住密码：22px 图标位，激活时变强调色，不占连接栏宽度 */
+.key-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.key-btn:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.key-on {
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
 }
 
 /* 错误单独一条，不挤在表单里被省略号吃掉 */

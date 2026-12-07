@@ -3,7 +3,7 @@ import { ref, watch, computed } from "vue";
 import { X } from "lucide-vue-next";
 import { store, upsertSession, type SessionMeta } from "../store";
 
-const form = ref({ name: "", group: "", host: "", port: 22, user: "root" });
+const form = ref({ name: "", group: "", host: "", port: 22, user: "root", savePassword: false });
 const err = ref("");
 const busy = ref(false);
 
@@ -16,8 +16,15 @@ watch(
     err.value = "";
     const e = store.ui.editing;
     form.value = e
-      ? { name: e.name, group: e.group, host: e.host, port: e.port, user: e.user }
-      : { name: "", group: "", host: "", port: 22, user: "root" };
+      ? {
+          name: e.name,
+          group: e.group,
+          host: e.host,
+          port: e.port,
+          user: e.user,
+          savePassword: !!e.savePassword,
+        }
+      : { name: "", group: "", host: "", port: 22, user: "root", savePassword: false };
   }
 );
 
@@ -37,6 +44,7 @@ async function submit() {
     host: form.value.host,
     port: Number(form.value.port) || 22,
     user: form.value.user,
+    savePassword: form.value.savePassword,
   };
   try {
     await upsertSession(payload);
@@ -80,8 +88,16 @@ async function submit() {
           <input v-model="form.user" class="input" placeholder="root" spellcheck="false" />
         </label>
 
+        <label class="check">
+          <input v-model="form.savePassword" type="checkbox" />
+          <span>记住密码（存入系统凭据库，连接成功后写入）</span>
+        </label>
+
         <p v-if="err" class="err">{{ err }}</p>
-        <p class="note">密码不落盘，连接时输入；凭据存储将在后续版本接入系统密钥链。</p>
+        <p class="note">
+          不勾选则每次连接都要输入密码。勾选后密码交给 Windows 凭据管理器托管，不会写进
+          sessions.json。
+        </p>
       </div>
 
       <div class="dlg-foot">
@@ -196,6 +212,20 @@ async function submit() {
   font-size: var(--fs-11);
   line-height: 1.6;
   color: var(--c-text-tertiary);
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  cursor: pointer;
+}
+.check input {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--c-accent);
+  cursor: pointer;
 }
 
 .dlg-foot {

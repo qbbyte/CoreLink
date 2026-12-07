@@ -38,7 +38,8 @@ src-tauri/
 - 浅色液态玻璃：标题栏、图标栏、状态栏使用 `.glass-bar` / 玻璃底。
 - SSH 连接 → 密码认证 → PTY → shell，输出经 **base64 + 流式 TextDecoder** 送到 xterm，跨包截断的多字节字符不乱码。
 - 终端输入转发、窗口尺寸同步（`pty_resize`）、断开连接。
-- **会话持久化**：会话存于 `%APPDATA%\coreLink\sessions.json`，支持新建 / 编辑 / 删除，重启保留；密码不落盘，连接时输入。
+- **会话持久化**：会话存于 `%APPDATA%\coreLink\sessions.json`，支持新建 / 编辑 / 删除，重启保留。
+- **密码托管（可选）**：默认不保存，每次连接输入；勾选「记住密码」后写入系统凭据库（Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service），由系统按当前登录用户加密，`sessions.json` 里只留一个 `savePassword` 布尔。删除会话会连带清理凭据，设置面板可一键全部清除。
 - **主机密钥校验（known_hosts + TOFU）**：首次连接弹出指纹确认，确认后写入 `%APPDATA%\coreLink\known_hosts`（OpenSSH 兼容格式）；指纹变化直接阻断并给出已保存/本次提供两个指纹，需手动移除旧记录（`forget_host`）。
 - **SFTP 通道（与终端同一连接）**：认证完成即在同一条 SSH 连接上开 `sftp` subsystem 通道，共用一次认证；目录浏览、进入/返回上级、新建文件夹、重命名、删除、上传（多选文件）、下载（选择本地目录）。
 - **真实传输队列**：Rust 侧 64 KB 分块读写，进度事件 `sftp:progress` → 抽屉实时进度/速度，可单个取消或全部取消；完成后自动刷新目录。
