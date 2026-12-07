@@ -467,6 +467,11 @@ function iconOf(e: { dir: boolean; name: string }) {
   min-width: 0;
   font-size: var(--fs-13);
 }
+/* 名字必须能真正收缩，否则窄面板下只挤出"名…" */
+.namecell .ellipsis {
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .ficon {
   flex: 0 0 auto;
   stroke: currentColor;
@@ -535,12 +540,26 @@ function iconOf(e: { dir: boolean; name: string }) {
   flex: 0 0 auto;
 }
 
+/* 面板变窄时逐级让位：先丢时间、再丢大小、最后连标题一起收起来，名字列始终优先 */
 @container (max-width: 320px) {
   .col-head,
   .row-file {
     grid-template-columns: minmax(0, 1fr) 64px;
   }
   .c-mtime {
+    display: none;
+  }
+}
+
+@container (max-width: 220px) {
+  .col-head,
+  .row-file {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .c-size {
+    display: none;
+  }
+  .panel-title {
     display: none;
   }
 }

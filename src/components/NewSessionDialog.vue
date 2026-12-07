@@ -1,11 +1,31 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
-import { X } from "lucide-vue-next";
+import { X, FolderOpen } from "lucide-vue-next";
+import { open } from "@tauri-apps/plugin-dialog";
 import { store, upsertSession, type SessionMeta } from "../store";
 
-const form = ref({ name: "", group: "", host: "", port: 22, user: "root", savePassword: false });
+const form = ref({
+  name: "",
+  group: "",
+  host: "",
+  port: 22,
+  user: "root",
+  savePassword: false,
+  authType: "password" as "password" | "key",
+  keyPath: "",
+});
 const err = ref("");
 const busy = ref(false);
+
+/** 选私钥文件：用系统文件选择器，避免手打路径出错 */
+async function pickKey() {
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    title: "选择私钥文件",
+  });
+  if (typeof picked === "string") form.value.keyPath = picked;
+}
 
 const isEdit = computed(() => !!store.ui.editing);
 
@@ -23,8 +43,19 @@ watch(
           port: e.port,
           user: e.user,
           savePassword: !!e.savePassword,
+          authType: e.authType === "key" ? "key" : "password",
+          keyPath: e.keyPath ?? "",
         }
-      : { name: "", group: "", host: "", port: 22, user: "root", savePassword: false };
+      : {
+          name: "",
+          group: "",
+          host: "",
+          port: 22,
+          user: "root",
+          savePassword: false,
+          authType: "password",
+          keyPath: "",
+        };
   }
 );
 
@@ -35,6 +66,10 @@ function close() {
 
 async function submit() {
   if (busy.value) return;
+  if (form.value.authType === "key" && !form.value.keyPath.trim()) {
+    err.value = "私钥认证需要选择私钥文件";
+    return;
+  }
   busy.value = true;
   err.value = "";
   const payload: SessionMeta = {
@@ -44,7 +79,9 @@ async function submit() {
     host: form.value.host,
     port: Number(form.value.port) || 22,
     user: form.value.user,
-    savePassword: form.value.savePassword,
+    savePassword: form.value.authType === "password" && form.value.savePassword,
+    authType: form.value.authType,
+    keyPath: form.value.authType === "key" ? form.value.keyPath.trim() : "",
   };
   try {
     await upsertSession(payload);
@@ -88,15 +125,50 @@ async function submit() {
           <input v-model="form.user" class="input" placeholder="root" spellcheck="false" />
         </label>
 
-        <label class="check">
+        <div class="field">
+          <span class="label">认证方式</span>
+          <div class="seg">
+            <button
+              :class="{ on: form.authType === 'password' }"
+              @click="form.authType = 'password'"
+            >
+              密码
+            </button>
+            <button :class="{ on: form.authType === 'key' }" @click="form.authType = 'key'">
+              私钥
+            </button>
+          </div>
+        </div>
+
+        <label v-if="form.authType === 'key'" class="field">
+          <span class="label">私钥文件</span>
+          <div class="key-row">
+            <input
+              v-model="form.keyPath"
+              class="input"
+              placeholder="C:\Users\you\.ssh\id_ed25519"
+              spellcheck="false"
+            />
+            <button class="pick" title="选择私钥文件" @click="pickKey">
+              <FolderOpen :size="13" :stroke-width="1.5" />
+            </button>
+          </div>
+        </label>
+
+        <label v-if="form.authType === 'password'" class="check">
           <input v-model="form.savePassword" type="checkbox" />
           <span>记住密码（存入系统凭据库，连接成功后写入）</span>
         </label>
 
         <p v-if="err" class="err">{{ err }}</p>
         <p class="note">
-          不勾选则每次连接都要输入密码。勾选后密码交给 Windows 凭据管理器托管，不会写进
-          sessions.json。
+          <template v-if="form.authType === 'password'">
+            不勾选则每次连接都要输入密码。勾选后密码交给 Windows 凭据管理器托管，不会写进
+            sessions.json。
+          </template>
+          <template v-else>
+            私钥口令（如果有）在连接时输入，不落盘。若服务器禁用了密码登录，用这种方式才能进。
+          </template>
         </p>
       </div>
 
@@ -226,6 +298,48 @@ async function submit() {
   height: 13px;
   accent-color: var(--c-accent);
   cursor: pointer;
+}
+
+/* 认证方式分段控件：与新建连接弹窗里的形态保持一致 */
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--c-bg-subtle);
+  border: 1px solid var(--c-border-subtle);
+}
+.seg button {
+  flex: 1 1 0;
+  height: 24px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+}
+.seg button.on {
+  background: var(--c-bg-surface);
+  color: var(--c-accent);
+  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.08);
+}
+.key-row {
+  display: flex;
+  gap: 4px;
+}
+.pick {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-sm);
+  color: var(--c-text-secondary);
+}
+.pick:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
 }
 
 .dlg-foot {

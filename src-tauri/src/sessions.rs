@@ -15,6 +15,16 @@ pub struct SessionMeta {
     /// 是否把密码存进系统凭据库（默认不存）
     #[serde(default)]
     pub save_password: bool,
+    /// 认证方式：password | key（旧配置缺省视为 password）
+    #[serde(default = "default_auth")]
+    pub auth_type: String,
+    /// 私钥认证时的私钥文件路径
+    #[serde(default)]
+    pub key_path: String,
+}
+
+fn default_auth() -> String {
+    "password".to_string()
 }
 
 fn base_dir() -> PathBuf {

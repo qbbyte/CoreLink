@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use russh::client;
-use russh::keys::{HashAlg, PublicKey};
+use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -99,7 +99,15 @@ pub struct ConnectOpts {
     pub host: String,
     pub port: u16,
     pub user: String,
+    /// 密码认证时是登录密码；私钥认证时忽略
+    #[serde(default)]
     pub password: String,
+    /// 私钥认证：私钥文件绝对路径（为空则走密码认证）
+    #[serde(default)]
+    pub key_path: Option<String>,
+    /// 私钥口令（加密私钥才需要）
+    #[serde(default)]
+    pub key_passphrase: Option<String>,
     /// 用户已确认过的主机指纹；第二次连接时回传，用于把公钥写入 known_hosts。
     #[serde(default)]
     pub accept_fingerprint: Option<String>,
@@ -234,9 +242,19 @@ pub async fn ssh_connect(
         ..Default::default()
     });
 
-    let mut handle = match client::connect(config, (opts.host.as_str(), opts.port), handler).await {
-        Ok(h) => h,
-        Err(e) => {
+    let mut handle = match tokio::time::timeout(
+        Duration::from_secs(15),
+        client::connect(config, (opts.host.as_str(), opts.port), handler),
+    )
+    .await
+    {
+        Err(_) => {
+            return Err(ConnectError::other(
+                "连接超时：15 秒内未建立连接，检查网络、端口或防火墙",
+            ))
+        }
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => {
             let recorded = outcome.lock().ok().and_then(|g| g.clone());
             return Err(match recorded {
                 Some(o) if o.state == KeyState::Unknown => ConnectError::HostKeyUnknown {
@@ -268,13 +286,52 @@ pub async fn ssh_connect(
         .map(|o| o.fingerprint)
         .unwrap_or_default();
 
-    let auth = handle
-        .authenticate_password(opts.user.clone(), opts.password.clone())
-        .await
-        .map_err(|e| ConnectError::other(format!("认证失败：{e}")))?;
+    // 有私钥路径就走公钥认证，否则回落到密码认证
+    let key_path = opts
+        .key_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+
+    let auth = match key_path {
+        Some(path) => {
+            let passphrase = opts
+                .key_passphrase
+                .as_deref()
+                .filter(|p| !p.is_empty());
+            let key = load_secret_key(path, passphrase)
+                .map_err(|e| ConnectError::other(format!("读取私钥失败：{e}")))?;
+            // RSA 私钥要挑服务器支持的最强哈希，否则老服务器会直接拒绝
+            let hash = if key.algorithm().is_rsa() {
+                handle
+                    .best_supported_rsa_hash()
+                    .await
+                    .ok()
+                    .flatten()
+                    .flatten()
+                    .or(Some(HashAlg::Sha256))
+            } else {
+                None
+            };
+            handle
+                .authenticate_publickey(
+                    opts.user.clone(),
+                    PrivateKeyWithHashAlg::new(Arc::new(key), hash),
+                )
+                .await
+                .map_err(|e| ConnectError::other(format!("私钥认证失败：{e}")))?
+        }
+        None => handle
+            .authenticate_password(opts.user.clone(), opts.password.clone())
+            .await
+            .map_err(|e| ConnectError::other(format!("认证失败：{e}")))?,
+    };
 
     if !auth.success() {
-        return Err(ConnectError::other("认证失败：用户名或密码错误"));
+        return Err(ConnectError::other(match key_path {
+            Some(_) => "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
+            None => "认证失败：用户名或密码错误",
+        }));
     }
 
     let mut channel = handle

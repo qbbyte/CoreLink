@@ -3,9 +3,24 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from "vue"
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Plug, KeyRound, Sun, Moon } from "lucide-vue-next";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import {
+  Plug,
+  KeyRound,
+  Sun,
+  Moon,
+  Copy,
+  ClipboardPaste,
+  Eraser,
+  Search,
+  ChevronUp,
+  ChevronDown,
+} from "lucide-vue-next";
 import "@xterm/xterm/css/xterm.css";
 import {
   store,
@@ -25,7 +40,15 @@ import {
 const props = defineProps<{ tabId: string; active: boolean }>();
 
 const hostRef = ref<HTMLDivElement>();
-const form = ref({ host: "", port: 22, user: "", password: "" });
+const form = ref({
+  host: "",
+  port: 22,
+  user: "",
+  password: "",
+  /** 私钥认证时的文件路径与口令 */
+  keyPath: "",
+  passphrase: "",
+});
 const busy = ref(false);
 const errMsg = ref("");
 
@@ -50,6 +73,7 @@ const remember = ref(false);
 
 let term: Terminal | null = null;
 let fit: FitAddon | null = null;
+let search: SearchAddon | null = null;
 let ro: ResizeObserver | null = null;
 let sessionId = "";
 let unlistenData: UnlistenFn | null = null;
@@ -57,8 +81,40 @@ let unlistenExit: UnlistenFn | null = null;
 // 有状态增量解码：跨包截断的多字节 UTF-8 字符不会乱码
 let decoder = new TextDecoder("utf-8", { fatal: false });
 
+/** 右键菜单坐标（fixed，相对视口） */
+const menu = ref<{ x: number; y: number } | null>(null);
+const searchOpen = ref(false);
+const searchText = ref("");
+const searchInput = ref<HTMLInputElement>();
+
+/** 搜索结果高亮：跟随终端明暗，避免在米黄底上用深色块糊住文字 */
+const searchDeco = computed(() =>
+  isDark.value
+    ? {
+        matchBackground: "#2a4463",
+        matchBorder: "#4a7bb0",
+        activeMatchBackground: "#e5b567",
+        activeMatchBorder: "#f5cd7c",
+        activeMatchColorOverviewRuler: "#e5b567",
+        matchOverviewRuler: "#4a7bb0",
+      }
+    : {
+        matchBackground: "#e8dfc4",
+        matchBorder: "#b58900",
+        activeMatchBackground: "#f7d68a",
+        activeMatchBorder: "#cb4b16",
+        activeMatchColorOverviewRuler: "#cb4b16",
+        matchOverviewRuler: "#b58900",
+      }
+);
+
 const meta = computed<SessionMeta | undefined>(() =>
   store.sessions.find((s) => s.id === props.tabId)
+);
+
+/** 会话配的是私钥认证就切到私钥形态，否则走密码 */
+const authType = computed<"password" | "key">(() =>
+  meta.value?.authType === "key" ? "key" : "password"
 );
 
 watch(
@@ -68,10 +124,11 @@ watch(
     form.value.host = m?.host ?? "";
     form.value.user = m?.user ?? "";
     form.value.port = m?.port ?? 22;
+    form.value.keyPath = m?.keyPath ?? "";
     remember.value = !!m?.savePassword;
     // 已托管的密码直接回填，省得每次手输
     form.value.password = "";
-    if (m?.savePassword) {
+    if (m?.savePassword && (m?.authType ?? "password") !== "key") {
       const saved = await loadCredential(m);
       if (saved && !sessionId) form.value.password = saved;
     }
@@ -224,8 +281,52 @@ function initTerm() {
   fit = new FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon());
+
+  // 宽度表升级到 Unicode 11：中文、emoji、零宽字符的列宽才算得准
+  const unicode11 = new Unicode11Addon();
+  term.loadAddon(unicode11);
+  term.unicode.activeVersion = "11";
+
+  search = new SearchAddon();
+  term.loadAddon(search);
+
   term.open(hostRef.value);
   fit.fit();
+
+  // 大量输出时 DOM 渲染会掉帧，优先用 WebGL；拿不到上下文就静默回退
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      webgl.dispose();
+    });
+    term.loadAddon(webgl);
+  } catch {
+    // 显卡/驱动不支持时保持 Canvas/DOM 渲染，不影响使用
+  }
+
+  term.attachCustomKeyEventHandler((ev) => {
+    if (ev.type !== "keydown") return true;
+    const ctrl = ev.ctrlKey || ev.metaKey;
+    // Ctrl+Shift+C/V：终端的复制粘贴标准键位
+    if (ctrl && ev.shiftKey && ev.code === "KeyC") {
+      copySelection();
+      return false;
+    }
+    if (ctrl && ev.shiftKey && ev.code === "KeyV") {
+      pasteFromClipboard();
+      return false;
+    }
+    // 有选区时 Ctrl+C 复制，无选区则照常发送 SIGINT
+    if (ctrl && !ev.shiftKey && !ev.altKey && ev.code === "KeyC" && term?.hasSelection()) {
+      copySelection();
+      return false;
+    }
+    if (ctrl && ev.code === "KeyF") {
+      openSearch();
+      return false;
+    }
+    return true;
+  });
 
   term.onData((data) => {
     if (!sessionId) return;
@@ -245,6 +346,78 @@ function initTerm() {
   ro.observe(hostRef.value);
 }
 
+/* ---------------- 剪贴板 ---------------- */
+
+async function copySelection() {
+  const sel = term?.getSelection() ?? "";
+  if (!sel) return;
+  try {
+    await writeText(sel);
+  } catch (e: any) {
+    errMsg.value = typeof e === "string" ? e : "复制失败";
+  }
+}
+
+async function pasteFromClipboard() {
+  try {
+    const text = await readText();
+    // 走 xterm.paste，能尊重远端的 bracketed paste 模式
+    if (text) term?.paste(text);
+  } catch (e: any) {
+    errMsg.value = typeof e === "string" ? e : "读取剪贴板失败";
+  }
+}
+
+/* ---------------- 终端内搜索 ---------------- */
+
+function openSearch() {
+  searchOpen.value = true;
+  nextTick(() => {
+    searchInput.value?.focus();
+    searchInput.value?.select();
+  });
+}
+
+function closeSearch() {
+  searchOpen.value = false;
+  term?.focus();
+}
+
+function findNext() {
+  if (!search || !searchText.value) return;
+  search.findNext(searchText.value, { decorations: searchDeco.value });
+}
+
+function findPrev() {
+  if (!search || !searchText.value) return;
+  search.findPrevious(searchText.value, { decorations: searchDeco.value });
+}
+
+watch(searchText, () => findNext());
+
+/* ---------------- 右键菜单 ---------------- */
+
+function openMenu(e: MouseEvent) {
+  e.preventDefault();
+  // 估个尺寸先夹住，避免菜单顶出窗口
+  const w = 180;
+  const h = 5 * 28 + 10;
+  menu.value = {
+    x: Math.min(e.clientX, window.innerWidth - w - 8),
+    y: Math.min(e.clientY, window.innerHeight - h - 8),
+  };
+}
+
+function menuAction(a: "copy" | "paste" | "selectAll" | "clear" | "search") {
+  menu.value = null;
+  if (a === "copy") copySelection();
+  else if (a === "paste") pasteFromClipboard();
+  else if (a === "selectAll") term?.selectAll();
+  else if (a === "clear") term?.clear();
+  else openSearch();
+  if (a !== "paste") term?.focus();
+}
+
 async function connect(acceptFingerprint?: string) {
   if (busy.value) return;
   if (!form.value.host.trim()) {
@@ -262,7 +435,9 @@ async function connect(acceptFingerprint?: string) {
           host: form.value.host,
           port: Number(form.value.port) || 22,
           user: form.value.user,
-          password: form.value.password,
+          password: authType.value === "key" ? "" : form.value.password,
+          keyPath: authType.value === "key" ? form.value.keyPath : null,
+          keyPassphrase: authType.value === "key" ? form.value.passphrase || null : null,
           acceptFingerprint: acceptFingerprint ?? null,
         },
       }
@@ -270,8 +445,8 @@ async function connect(acceptFingerprint?: string) {
     sessionId = res.session_id;
     setTabSession(props.tabId, sessionId, res.banner);
 
-    // 勾了"记住密码"才写凭据库，且只写成功连上的密码
-    if (remember.value && form.value.password) {
+    // 勾了"记住密码"才写凭据库，且只写成功连上的密码（私钥认证不需要）
+    if (remember.value && authType.value === "password" && form.value.password) {
       saveCredential(
         {
           id: props.tabId,
@@ -413,21 +588,38 @@ onBeforeUnmount(() => {
         placeholder="22"
         spellcheck="false"
       />
-      <input
-        v-model="form.password"
-        type="password"
-        class="f f-pwd"
-        placeholder="密码"
-        @keyup.enter="connect()"
-      />
-      <button
-        class="key-btn"
-        :class="{ 'key-on': remember }"
-        :title="remember ? '已记住密码（存入系统凭据库），点击取消' : '记住密码（存入系统凭据库）'"
-        @click="toggleRemember"
-      >
-        <KeyRound :size="13" :stroke-width="1.5" />
-      </button>
+      <template v-if="authType === 'password'">
+        <input
+          v-model="form.password"
+          type="password"
+          class="f f-pwd"
+          placeholder="密码"
+          @keyup.enter="connect()"
+        />
+        <button
+          class="key-btn"
+          :class="{ 'key-on': remember }"
+          :title="remember ? '已记住密码（存入系统凭据库），点击取消' : '记住密码（存入系统凭据库）'"
+          @click="toggleRemember"
+        >
+          <KeyRound :size="13" :stroke-width="1.5" />
+        </button>
+      </template>
+      <template v-else>
+        <input
+          v-model="form.keyPath"
+          class="f f-key"
+          placeholder="私钥路径"
+          spellcheck="false"
+        />
+        <input
+          v-model="form.passphrase"
+          type="password"
+          class="f f-pass"
+          placeholder="私钥口令（可空）"
+          @keyup.enter="connect()"
+        />
+      </template>
       <button class="btn-primary btn-tiny" :disabled="busy" @click="connect()">
         {{ busy ? "连接中…" : "连接" }}
       </button>
@@ -438,7 +630,58 @@ onBeforeUnmount(() => {
       <button class="err-close" title="关闭" @click="errMsg = ''">×</button>
     </div>
 
-    <div ref="hostRef" class="term-host"></div>
+    <div v-if="searchOpen" class="find-bar">
+      <Search :size="12" :stroke-width="1.5" class="find-ico" />
+      <input
+        ref="searchInput"
+        v-model="searchText"
+        class="find-input"
+        placeholder="在终端中查找"
+        spellcheck="false"
+        @keydown.enter.prevent="($event.shiftKey ? findPrev() : findNext())"
+        @keydown.esc.prevent="closeSearch"
+      />
+      <button class="find-btn" title="上一个（Shift+Enter）" @click="findPrev">
+        <ChevronUp :size="12" :stroke-width="1.5" />
+      </button>
+      <button class="find-btn" title="下一个（Enter）" @click="findNext">
+        <ChevronDown :size="12" :stroke-width="1.5" />
+      </button>
+      <button class="find-btn" title="关闭（Esc）" @click="closeSearch">
+        <span class="find-x">×</span>
+      </button>
+    </div>
+
+    <div ref="hostRef" class="term-host" @contextmenu="openMenu"></div>
+
+    <!-- 右键菜单：复制走系统剪贴板，粘贴尊重远端 bracketed paste -->
+    <div v-if="menu" class="ctx-mask" @mousedown.self="menu = null" @contextmenu.prevent>
+      <div class="ctx" :style="{ left: menu.x + 'px', top: menu.y + 'px' }">
+        <button class="ctx-i" @click="menuAction('copy')">
+          <Copy :size="12" :stroke-width="1.5" />
+          <span>复制</span>
+          <span class="ctx-k">Ctrl+Shift+C</span>
+        </button>
+        <button class="ctx-i" :disabled="!sessionId" @click="menuAction('paste')">
+          <ClipboardPaste :size="12" :stroke-width="1.5" />
+          <span>粘贴</span>
+          <span class="ctx-k">Ctrl+Shift+V</span>
+        </button>
+        <button class="ctx-i" @click="menuAction('selectAll')">
+          <span class="ctx-ico"></span>
+          <span>全选</span>
+        </button>
+        <button class="ctx-i" @click="menuAction('search')">
+          <Search :size="12" :stroke-width="1.5" />
+          <span>查找</span>
+          <span class="ctx-k">Ctrl+F</span>
+        </button>
+        <button class="ctx-i" @click="menuAction('clear')">
+          <Eraser :size="12" :stroke-width="1.5" />
+          <span>清屏</span>
+        </button>
+      </div>
+    </div>
 
     <!-- 空状态：本标签尚未连接 -->
     <div v-if="!sessionId" class="empty-mask">
@@ -624,6 +867,12 @@ onBeforeUnmount(() => {
 .f-pwd {
   flex: 1 1 110px;
 }
+.f-key {
+  flex: 1 1 130px;
+}
+.f-pass {
+  flex: 0 1 96px;
+}
 .at,
 .colon {
   color: var(--c-text-tertiary);
@@ -682,6 +931,100 @@ onBeforeUnmount(() => {
   padding: 8px 0 6px 12px;
   overflow: hidden;
   background: #fdf6e3;
+}
+
+/* ---------------- 终端内查找 ---------------- */
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 var(--s-2) 0 var(--s-3);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  flex: 0 0 auto;
+}
+.find-ico {
+  flex: 0 0 auto;
+  color: var(--c-text-tertiary);
+}
+.find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font-size: var(--fs-12);
+  outline: none;
+}
+.find-input:focus {
+  border-color: var(--c-accent);
+}
+.find-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.find-btn:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.find-x {
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---------------- 右键菜单 ---------------- */
+.ctx-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.ctx {
+  position: fixed;
+  width: 180px;
+  padding: 4px;
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-border),
+    0 8px 24px rgba(28, 42, 66, 0.16);
+}
+.ctx-i {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  text-align: left;
+}
+.ctx-i:hover:not(:disabled) {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.ctx-i:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ctx-ico {
+  width: 12px;
+}
+.ctx-k {
+  margin-left: auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
 }
 /* 细滚动条，别把终端挤出一块白边 */
 .term-host :deep(.xterm-viewport)::-webkit-scrollbar {

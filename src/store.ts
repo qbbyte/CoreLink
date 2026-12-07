@@ -14,6 +14,10 @@ export interface SessionMeta {
   user: string;
   /** 是否把密码存入系统凭据库 */
   savePassword?: boolean;
+  /** 认证方式：password（默认）| key */
+  authType?: "password" | "key";
+  /** 私钥认证时的私钥文件路径 */
+  keyPath?: string;
 }
 
 export interface TransferTask {
