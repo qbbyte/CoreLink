@@ -32,6 +32,21 @@ const speed = computed(() => {
     .reduce((a, t) => a + t.speed, 0);
   return total > 0 ? fmtSpeed(total) : "—";
 });
+
+/** SFTP 真实状态取代原来永远为空的延迟占位 */
+const sftpLabel = computed(() => {
+  if (store.conn.status !== "online") return "SFTP —";
+  switch (store.sftp.status) {
+    case "ready":
+      return "SFTP 就绪";
+    case "loading":
+      return "SFTP 连接中";
+    case "error":
+      return "SFTP 不可用";
+    default:
+      return "SFTP —";
+  }
+});
 </script>
 
 <template>
@@ -43,7 +58,7 @@ const speed = computed(() => {
     <span class="sep"></span>
     <span class="item tabular">{{ store.conn.banner || "—" }}</span>
     <span class="sep"></span>
-    <span class="item tabular">{{ store.conn.latency === null ? "—" : store.conn.latency + "ms" }}</span>
+    <span class="item">{{ sftpLabel }}</span>
     <span class="grow"></span>
     <span class="item">{{ store.conn.status === "online" ? store.conn.encoding : "—" }}</span>
     <span class="sep"></span>

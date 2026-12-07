@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, watch, nextTick } from "vue";
 import { Plus, ChevronDown, Link, Pencil, Trash2 } from "lucide-vue-next";
 import { store, groupsOf, openSession, deleteSession } from "../store";
 
 const q = ref("");
+const searchRef = ref<HTMLInputElement>();
+
+// 图标栏点「会话」时把焦点送进搜索框
+watch(
+  () => store.ui.searchFocusTick,
+  async () => {
+    await nextTick();
+    searchRef.value?.focus();
+    searchRef.value?.select();
+  }
+);
 
 const groups = computed(() => {
   const kw = q.value.trim().toLowerCase();
@@ -39,7 +50,7 @@ async function remove(id: string, name: string) {
 <template>
   <aside class="panel sidebar">
     <div class="panel-toolbar">
-      <input v-model="q" class="search" placeholder="搜索会话 / 主机" spellcheck="false" />
+      <input ref="searchRef" v-model="q" class="search" placeholder="搜索会话 / 主机" spellcheck="false" />
       <button class="icon-btn" title="新建会话" @click="createNew">
         <Plus :size="13" :stroke-width="1.5" />
       </button>

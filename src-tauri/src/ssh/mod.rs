@@ -224,7 +224,10 @@ pub async fn ssh_connect(
     };
 
     let config = Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(30)),
+        // 主动保活而不是靠空闲超时踢连接：挂机时每 30s 一个 keepalive，连续 3 次无回应才断
+        inactivity_timeout: None,
+        keepalive_interval: Some(Duration::from_secs(30)),
+        keepalive_max: 3,
         ..Default::default()
     });
 

@@ -277,6 +277,26 @@ pub fn transfer_cancel(tid: String) -> Result<(), String> {
     Err("任务不存在".into())
 }
 
+/// 上传前探测远端是否已有同名条目，避免静默覆盖。
+#[tauri::command]
+pub async fn sftp_check_conflict(
+    state: State<'_, SshState>,
+    id: String,
+    local_paths: Vec<String>,
+    remote_dir: String,
+) -> Result<Vec<String>, String> {
+    let sftp = session_of(&state, &id).await?;
+    let mut hit = Vec::new();
+    for local in local_paths {
+        let name = base_name(&local);
+        let remote = join_remote(&remote_dir, &name);
+        if matches!(sftp.try_exists(remote.as_str()).await, Ok(true)) {
+            hit.push(name);
+        }
+    }
+    Ok(hit)
+}
+
 /// 上传本地文件到远端目录（同一批串行，单个任务一个进度条）。
 #[tauri::command]
 pub async fn sftp_upload(

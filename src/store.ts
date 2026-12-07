@@ -46,6 +46,13 @@ export const store = reactive({
   activeId: "",
   activeTab: "",
 
+  /** 每个标签各自的连接状态，切标签不会互相覆盖 */
+  conns: {} as Record<
+    string,
+    { sessionId: string; banner: string; latency: number | null }
+  >,
+
+  /** 活动标签的连接镜像，供状态栏与文件面板读取 */
   conn: {
     status: "offline" as ConnStatus,
     sessionId: "",
@@ -63,6 +70,8 @@ export const store = reactive({
     selected: [] as string[],
     error: "",
     loading: false,
+    /** 上传时检测到同名文件，等待用户决定 */
+    pendingUpload: null as null | { paths: string[]; conflicts: string[] },
   },
 
   /** 真实传输队列，初始为空 */
@@ -71,6 +80,10 @@ export const store = reactive({
   ui: {
     newSessionOpen: false,
     editing: null as SessionMeta | null,
+    settingsOpen: false,
+    drawerOpen: true,
+    /** 递增即请求侧栏聚焦搜索框 */
+    searchFocusTick: 0,
   },
 });
 
@@ -93,13 +106,8 @@ export async function upsertSession(meta: SessionMeta) {
 }
 
 export async function deleteSession(id: string) {
+  if (store.tabs.find((t) => t.id === id)) closeTab(id);
   store.sessions = await invoke<SessionMeta[]>("session_delete", { id });
-  const i = store.tabs.findIndex((t) => t.id === id);
-  if (i >= 0) store.tabs.splice(i, 1);
-  if (store.activeId === id) {
-    store.activeId = "";
-    store.activeTab = "";
-  }
 }
 
 export function groupsOf(sessions: SessionMeta[]) {
@@ -117,23 +125,77 @@ export function groupsOf(sessions: SessionMeta[]) {
 export function openSession(s: SessionMeta) {
   if (!store.tabs.find((t) => t.id === s.id)) {
     store.tabs.push({ id: s.id, name: s.name, status: "offline" });
+    store.conns[s.id] = { sessionId: "", banner: "", latency: null };
   }
   store.activeTab = s.id;
   store.activeId = s.id;
+  syncActiveConn();
+  syncSftp();
+}
+
+/** 把活动标签的连接状态镜像到 store.conn，并同步文件面板 */
+export function syncActiveConn() {
+  const tab = store.tabs.find((t) => t.id === store.activeTab);
+  const c = store.activeTab ? store.conns[store.activeTab] : undefined;
+  store.conn.sessionId = c?.sessionId ?? "";
+  store.conn.banner = c?.banner ?? "";
+  store.conn.status = tab?.status ?? "offline";
+  store.conn.latency = c?.latency ?? null;
+}
+
+export function setTabStatus(id: string, status: ConnStatus) {
+  const tab = store.tabs.find((t) => t.id === id);
+  if (tab) tab.status = status;
+  if (store.activeTab === id) store.conn.status = status;
+}
+
+export function setTabSession(id: string, sessionId: string, banner: string) {
+  if (!store.conns[id]) store.conns[id] = { sessionId: "", banner: "", latency: null };
+  store.conns[id].sessionId = sessionId;
+  store.conns[id].banner = banner;
+  setTabStatus(id, "online");
+  if (store.activeTab === id) {
+    store.conn.sessionId = sessionId;
+    store.conn.banner = banner;
+  }
+}
+
+export function clearTabSession(id: string) {
+  if (store.conns[id]) {
+    store.conns[id].sessionId = "";
+    store.conns[id].banner = "";
+  }
+  setTabStatus(id, "offline");
+  if (store.activeTab === id) {
+    store.conn.sessionId = "";
+    store.conn.banner = "";
+    resetSftp();
+  }
 }
 
 export function selectTab(id: string) {
   store.activeTab = id;
   store.activeId = id;
+  syncActiveConn();
+  syncSftp();
 }
 
 export function closeTab(id: string) {
   const i = store.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
+  // 关标签必须断连接，否则后台的 pty 与 sftp 通道会一直挂着
+  const sid = store.conns[id]?.sessionId;
+  if (sid) invoke("ssh_disconnect", { id: sid }).catch(() => {});
+  delete store.conns[id];
+
+  const wasActive = store.activeTab === id;
   store.tabs.splice(i, 1);
-  if (store.activeTab === id) {
-    store.activeTab = store.tabs[Math.max(0, i - 1)]?.id ?? "";
+  if (wasActive) {
+    const next = store.tabs[Math.min(i, store.tabs.length - 1)];
+    store.activeTab = next?.id ?? "";
     store.activeId = store.activeTab;
+    syncActiveConn();
+    syncSftp();
   }
 }
 
@@ -230,11 +292,43 @@ export async function pickAndUpload() {
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
   if (!paths.length) return;
-  await invoke("sftp_upload", {
-    id,
-    localPaths: paths,
-    remoteDir: store.sftp.remotePath,
-  });
+
+  // 先探同名，避免 create() 直接截断覆盖
+  let conflicts: string[] = [];
+  try {
+    conflicts = await invoke<string[]>("sftp_check_conflict", {
+      id,
+      localPaths: paths,
+      remoteDir: store.sftp.remotePath,
+    });
+  } catch {
+    conflicts = [];
+  }
+
+  if (conflicts.length) {
+    store.sftp.pendingUpload = { paths, conflicts };
+    return;
+  }
+  await invoke("sftp_upload", { id, localPaths: paths, remoteDir: store.sftp.remotePath });
+}
+
+/** 冲突弹窗的选择：覆盖同名，或跳过同名 */
+export async function resolveUpload(mode: "overwrite" | "skip") {
+  const pending = store.sftp.pendingUpload;
+  const id = store.conn.sessionId;
+  store.sftp.pendingUpload = null;
+  if (!pending || !id) return;
+
+  const paths =
+    mode === "skip"
+      ? pending.paths.filter((p) => {
+          const name = p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+          return !pending.conflicts.includes(name);
+        })
+      : pending.paths;
+
+  if (!paths.length) return;
+  await invoke("sftp_upload", { id, localPaths: paths, remoteDir: store.sftp.remotePath });
 }
 
 export async function pickAndDownload(entries: RemoteEntry[]) {

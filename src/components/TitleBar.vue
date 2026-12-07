@@ -7,6 +7,11 @@ import { store, closeTab, selectTab } from "../store";
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const win = inTauri ? getCurrentWindow() : null;
 
+function newSession() {
+  store.ui.editing = null;
+  store.ui.newSessionOpen = true;
+}
+
 async function minimize() {
   await win?.minimize();
 }
@@ -39,7 +44,7 @@ async function closeWin() {
           <X :size="11" :stroke-width="1.5" />
         </button>
       </div>
-      <button class="tab-add" title="新建会话（Ctrl+T）">
+      <button class="tab-add" title="新建会话（Ctrl+T）" @click="newSession">
         <Plus :size="13" :stroke-width="1.5" />
       </button>
     </nav>

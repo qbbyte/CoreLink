@@ -90,6 +90,14 @@ input {
   grid-area: status;
 }
 
+/* 抽屉收起：整行高度归零，工作区吃满，不留空白 */
+.grid-shell[data-drawer="off"] {
+  --h-drawer: 0px;
+}
+.grid-shell[data-drawer="off"] .area-drawer {
+  display: none;
+}
+
 /* 面板统一外壳：贴边、无外边距、无圆角外露 */
 .panel {
   display: flex;

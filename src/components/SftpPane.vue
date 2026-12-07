@@ -27,6 +27,7 @@ import {
   removeEntry,
   pickAndUpload,
   pickAndDownload,
+  resolveUpload,
   type RemoteEntry,
 } from "../store";
 
@@ -281,6 +282,33 @@ function iconOf(e: { dir: boolean; name: string }) {
         {{ connected ? "重新连接一次即可自动打开文件面板。" : "连接会话后自动打开，显示远端目录并支持上传下载。" }}
       </p>
     </div>
+
+    <!-- 同名覆盖确认：覆盖会丢原文件，必须显式点头 -->
+    <Teleport to="body">
+      <div v-if="store.sftp.pendingUpload" class="cf-mask" @click.self="store.sftp.pendingUpload = null">
+        <div class="cf">
+          <div class="cf-head">
+            <span class="cf-title">远端已存在同名文件</span>
+          </div>
+          <div class="cf-body">
+            <p class="cf-note">以下 {{ store.sftp.pendingUpload.conflicts.length }} 个文件会被覆盖，原内容不可恢复。</p>
+            <ul class="cf-list">
+              <li v-for="n in store.sftp.pendingUpload.conflicts.slice(0, 6)" :key="n" class="ellipsis">
+                {{ n }}
+              </li>
+              <li v-if="store.sftp.pendingUpload.conflicts.length > 6" class="cf-more">
+                等 {{ store.sftp.pendingUpload.conflicts.length }} 个
+              </li>
+            </ul>
+          </div>
+          <div class="cf-foot">
+            <button class="mini-btn" @click="store.sftp.pendingUpload = null">取消</button>
+            <button class="mini-btn" @click="resolveUpload('skip')">跳过同名</button>
+            <button class="mini-btn danger" @click="resolveUpload('overwrite')">全部覆盖</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </aside>
 </template>
 
@@ -515,5 +543,80 @@ function iconOf(e: { dir: boolean; name: string }) {
   .c-mtime {
     display: none;
   }
+}
+
+/* ---------------- 同名覆盖确认 ---------------- */
+.cf-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(28, 36, 48, 0.18);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.cf {
+  width: 420px;
+  max-width: calc(100vw - 48px);
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-border),
+    0 8px 32px rgba(28, 42, 66, 0.16);
+  overflow: hidden;
+}
+.cf-head {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 var(--pad-dialog-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+.cf-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.cf-body {
+  padding: var(--pad-dialog-y) var(--pad-dialog-x);
+}
+.cf-note {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-11);
+  line-height: 1.6;
+  color: var(--c-text-secondary);
+}
+.cf-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  font-family: var(--f-mono);
+}
+.cf-list li {
+  line-height: 1.8;
+}
+.cf-more {
+  color: var(--c-text-disabled);
+}
+.cf-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding: 10px var(--pad-dialog-x);
+  border-top: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+}
+.mini-btn.danger {
+  border-color: rgba(207, 34, 46, 0.4);
+  color: var(--c-danger);
+}
+.mini-btn.danger:hover {
+  background: var(--c-danger-soft);
 }
 </style>

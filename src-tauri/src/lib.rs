@@ -19,6 +19,7 @@ pub fn run() {
             ssh::sftp::sftp_mkdir,
             ssh::sftp::sftp_rename,
             ssh::sftp::sftp_remove,
+            ssh::sftp::sftp_check_conflict,
             ssh::sftp::sftp_upload,
             ssh::sftp::sftp_download,
             ssh::sftp::transfer_cancel,
