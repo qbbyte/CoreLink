@@ -326,6 +326,8 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 .btn-ghost {
   border: 1px solid var(--c-border-strong);
@@ -361,12 +363,14 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--c-border-subtle);
   background: var(--c-bg-subtle);
   flex: 0 0 auto;
+  overflow: hidden;
 }
 .connect-bar-hidden {
   display: none;
 }
 .f {
   height: 24px;
+  min-width: 44px;
   padding: 0 6px;
   border: 1px solid var(--c-border-subtle);
   border-radius: var(--r-xs);
@@ -378,17 +382,17 @@ onBeforeUnmount(() => {
   border-color: var(--c-accent);
 }
 .f-user {
-  width: 90px;
+  flex: 0 1 84px;
 }
 .f-host {
-  width: 150px;
+  flex: 1 1 130px;
 }
 .f-port {
-  width: 52px;
+  flex: 0 0 48px;
   text-align: right;
 }
 .f-pwd {
-  width: 130px;
+  flex: 1 1 110px;
 }
 .at,
 .colon {

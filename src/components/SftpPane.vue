@@ -1,5 +1,15 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import {
+  ArrowUpToLine,
+  FolderPlus,
+  RefreshCw,
+  Folder,
+  FileImage,
+  FileCode,
+  FileArchive,
+  File,
+} from "lucide-vue-next";
 import { store, fmtSize } from "../store";
 
 const crumbs = computed(() => {
@@ -16,15 +26,16 @@ function enter(name: string) {
   store.sftp.remotePath = `${base}/${name}`;
 }
 
+/** 统一 14px / 1.5px 线宽，仅颜色按类型区分 */
 function iconOf(e: { dir: boolean; name: string }) {
-  if (e.dir) return { color: "#2f6bff", d: "M2 4.5h4l1.5 2H14v8H2z" };
+  if (e.dir) return { icon: Folder, color: "var(--c-accent)" };
   if (/\.(png|jpg|jpeg|gif|svg|webp)$/i.test(e.name))
-    return { color: "#8250df", d: "M2 13l3.5-4 2.5 3 2-2.5L14 13zM2 4h12v9H2z" };
-  if (/\.(js|ts|vue|java|rs|py|go|css|html)$/i.test(e.name))
-    return { color: "#0b7285", d: "M6 4l-3 4 3 4M10 4l3 4-3 4" };
-  if (/\.(gz|zip|tar|7z)$/i.test(e.name))
-    return { color: "#6b7a8f", d: "M3 2h10v12H3zM7 2v3M9 6v3M7 10v3" };
-  return { color: "#6b7a8f", d: "M3 2h6l4 4v8H3zM9 2v4h4" };
+    return { icon: FileImage, color: "#8250df" };
+  if (/\.(js|ts|vue|java|rs|py|go|css|html|json|yml|yaml|sh)$/i.test(e.name))
+    return { icon: FileCode, color: "#0b7285" };
+  if (/\.(gz|zip|tar|7z|rar)$/i.test(e.name))
+    return { icon: FileArchive, color: "var(--c-text-secondary)" };
+  return { icon: File, color: "var(--c-text-tertiary)" };
 }
 </script>
 
@@ -35,13 +46,13 @@ function iconOf(e: { dir: boolean; name: string }) {
       <span class="dot dot-online"></span>
       <span class="grow"></span>
       <button class="icon-btn" title="上传">
-        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M6 9V3m0 0L3.5 5.5M6 3l2.5 2.5M2 10.5h8" stroke="currentColor" stroke-width="1.2" fill="none" /></svg>
+        <ArrowUpToLine :size="13" :stroke-width="1.5" />
       </button>
       <button class="icon-btn" title="新建文件夹">
-        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M1.5 3h3.2l1 1.4h4.8v6H1.5z" stroke="currentColor" stroke-width="1.1" fill="none" /></svg>
+        <FolderPlus :size="13" :stroke-width="1.5" />
       </button>
       <button class="icon-btn" title="刷新">
-        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M10 6a4 4 0 11-1.2-2.8M10 2v2.5H7.5" stroke="currentColor" stroke-width="1.2" fill="none" /></svg>
+        <RefreshCw :size="13" :stroke-width="1.5" />
       </button>
     </div>
 
@@ -66,9 +77,13 @@ function iconOf(e: { dir: boolean; name: string }) {
         @dblclick="e.dir && enter(e.name)"
       >
         <span class="c-name namecell">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" :stroke="iconOf(e).color" stroke-width="1.2" stroke-linejoin="round">
-            <path :d="iconOf(e).d" />
-          </svg>
+          <component
+            :is="iconOf(e).icon"
+            :size="14"
+            :stroke-width="1.5"
+            class="ficon"
+            :style="{ color: iconOf(e).color }"
+          />
           <span class="ellipsis">{{ e.name }}</span>
         </span>
         <span class="c-size tabular dim">{{ e.dir ? "—" : fmtSize(e.size) }}</span>
@@ -88,6 +103,7 @@ function iconOf(e: { dir: boolean; name: string }) {
 <style scoped>
 .sftp {
   border-left: 1px solid var(--c-border-subtle);
+  container-type: inline-size;
 }
 .icon-btn {
   display: flex;
@@ -128,7 +144,7 @@ function iconOf(e: { dir: boolean; name: string }) {
 
 .col-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--col-size) var(--col-mtime);
+  grid-template-columns: minmax(0, 1fr) clamp(56px, 6vw, 80px) clamp(112px, 9vw, 132px);
   height: 24px;
   align-items: center;
   padding: 0 var(--pad-row-x);
@@ -148,7 +164,7 @@ function iconOf(e: { dir: boolean; name: string }) {
 }
 .row-file {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--col-size) var(--col-mtime);
+  grid-template-columns: minmax(0, 1fr) clamp(56px, 6vw, 80px) clamp(112px, 9vw, 132px);
   align-items: center;
   height: var(--h-row-file);
   padding: 0 var(--pad-row-x);
@@ -162,6 +178,10 @@ function iconOf(e: { dir: boolean; name: string }) {
   gap: 6px;
   min-width: 0;
   font-size: var(--fs-13);
+}
+.ficon {
+  flex: 0 0 auto;
+  stroke: currentColor;
 }
 .dim {
   font-size: var(--fs-11);
@@ -183,5 +203,16 @@ function iconOf(e: { dir: boolean; name: string }) {
   border-top: 1px solid var(--c-border-subtle);
   font-size: var(--fs-11);
   flex: 0 0 auto;
+}
+
+/* 面板变窄时收起修改时间列，把宽度让给文件名 */
+@container (max-width: 320px) {
+  .col-head,
+  .row-file {
+    grid-template-columns: minmax(0, 1fr) 64px;
+  }
+  .c-mtime {
+    display: none;
+  }
 }
 </style>

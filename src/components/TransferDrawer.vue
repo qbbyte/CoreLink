@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
+import { ArrowUp, ArrowDown, Pause, Play, X } from "lucide-vue-next";
 import { store, fmtSize, fmtSpeed } from "../store";
 
 const filter = ref<"all" | "running" | "done">("all");
@@ -34,9 +35,7 @@ function pct(t: { size: number; transferred: number }) {
     <div class="scroll-y rows">
       <div v-for="t in list" :key="t.id" class="task">
         <span class="dir" :class="t.dir === 'up' ? 'dir-up' : 'dir-down'">
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2">
-            <path :d="t.dir === 'up' ? 'M6 9V3m0 0L3.5 5.5M6 3l2.5 2.5' : 'M6 3v6m0 0L3.5 6.5M6 9l2.5-2.5'" />
-          </svg>
+          <component :is="t.dir === 'up' ? ArrowUp : ArrowDown" :size="12" :stroke-width="1.5" />
         </span>
         <span class="tname ellipsis">{{ t.name }}</span>
         <span class="tpath ellipsis tabular">{{ t.target }}</span>
@@ -54,13 +53,14 @@ function pct(t: { size: number; transferred: number }) {
         <span class="tspeed tabular">{{ t.status === "running" ? fmtSpeed(t.speed) : "—" }}</span>
         <span class="tact">
           <button class="mini" :title="t.status === 'running' ? '暂停' : '开始'">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
-              <template v-if="t.status === 'running'"><rect x="2" y="2" width="2" height="6" /><rect x="6" y="2" width="2" height="6" /></template>
-              <template v-else><path d="M3 2l5 3-5 3z" /></template>
-            </svg>
+            <component
+              :is="t.status === 'running' ? Pause : Play"
+              :size="11"
+              :stroke-width="1.5"
+            />
           </button>
           <button class="mini" title="取消">
-            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5" stroke="currentColor" stroke-width="1.1" /></svg>
+            <X :size="11" :stroke-width="1.5" />
           </button>
         </span>
         <span class="bar">

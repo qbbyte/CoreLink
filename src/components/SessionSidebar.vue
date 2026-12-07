@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
+import { Plus, ChevronDown, Link } from "lucide-vue-next";
 import { store, selectSession, openTab } from "../store";
 
 const q = ref("");
@@ -26,14 +27,14 @@ function pick(id: string, name: string, host: string, port: number, user: string
     <div class="panel-toolbar">
       <input v-model="q" class="search" placeholder="搜索会话 / 主机" spellcheck="false" />
       <button class="icon-btn" title="新建会话">
-        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M6 2v8M2 6h8" stroke="currentColor" stroke-width="1.2" fill="none" /></svg>
+        <Plus :size="13" :stroke-width="1.5" />
       </button>
     </div>
 
     <div class="scroll-y list">
       <div v-for="g in filtered" :key="g.name" class="group">
         <div class="group-head">
-          <svg class="caret" width="8" height="8" viewBox="0 0 8 8"><path d="M2 3l2 2 2-2" stroke="currentColor" stroke-width="1.1" fill="none" /></svg>
+          <ChevronDown class="caret" :size="10" :stroke-width="1.5" />
           <span>{{ g.name }}</span>
           <span class="count">{{ g.sessions.length }}</span>
         </div>
@@ -52,9 +53,7 @@ function pick(id: string, name: string, host: string, port: number, user: string
 
       <div class="empty-hint">
         <button class="quick-connect">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
-            <path d="M5.5 10.5l5-5M5 3.5L3.5 5a4 4 0 000 5.5M11 12.5L12.5 11a4 4 0 000-5.5" />
-          </svg>
+          <Link :size="12" :stroke-width="1.5" />
           快速连接
         </button>
       </div>
@@ -65,6 +64,7 @@ function pick(id: string, name: string, host: string, port: number, user: string
 <style scoped>
 .sidebar {
   border-right: 1px solid var(--c-border-subtle);
+  container-type: inline-size;
 }
 
 .search {
@@ -185,4 +185,11 @@ function pick(id: string, name: string, host: string, port: number, user: string
   color: var(--c-accent);
   background: var(--c-accent-soft);
 }
+/* 侧栏变窄时隐藏主机列，优先保证会话名完整 */
+@container (max-width: 220px) {
+  .host {
+    display: none;
+  }
+}
 </style>
+

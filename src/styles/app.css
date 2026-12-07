@@ -54,9 +54,10 @@ input {
   height: 100vh;
   width: 100vw;
   overflow: hidden;
+  /* 固定列随视口收放：48 / 180–260 / 1fr / 260–380，永不溢出 */
   grid-template-columns:
-    var(--w-activitybar) var(--w-sidebar) minmax(0, 1fr)
-    var(--w-sftp);
+    var(--w-activitybar) clamp(180px, 18vw, 260px) minmax(0, 1fr)
+    clamp(260px, 26vw, 380px);
   grid-template-rows:
     var(--h-titlebar) minmax(0, 1fr) var(--h-drawer)
     var(--h-statusbar);

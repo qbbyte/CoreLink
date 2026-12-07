@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Plus, X, Minus, Square } from "lucide-vue-next";
 import { store, closeTab, selectSession } from "../store";
 
-const win = getCurrentWindow();
+// 在纯浏览器环境（如 vite 预览）下 window API 不存在，避免模块顶层崩溃
+const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const win = inTauri ? getCurrentWindow() : null;
 
 async function minimize() {
-  await win.minimize();
+  await win?.minimize();
 }
 async function toggleMax() {
-  await win.toggleMaximize();
+  await win?.toggleMaximize();
 }
 async function closeWin() {
-  await win.close();
+  await win?.close();
 }
 </script>
 
@@ -33,15 +36,11 @@ async function closeWin() {
         <span class="dot" :class="t.status === 'online' ? 'dot-online' : 'dot-offline'"></span>
         <span class="tab-name ellipsis">{{ t.name }}</span>
         <button class="tab-close" title="关闭" @click.stop="closeTab(t.id)">
-          <svg width="10" height="10" viewBox="0 0 10 10">
-            <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.2" fill="none" />
-          </svg>
+          <X :size="11" :stroke-width="1.5" />
         </button>
       </div>
       <button class="tab-add" title="新建会话（Ctrl+T）">
-        <svg width="12" height="12" viewBox="0 0 12 12">
-          <path d="M6 2v8M2 6h8" stroke="currentColor" stroke-width="1.2" fill="none" />
-        </svg>
+        <Plus :size="13" :stroke-width="1.5" />
       </button>
     </nav>
 
@@ -49,13 +48,13 @@ async function closeWin() {
 
     <div class="win-controls">
       <button class="win-btn" title="最小化" @click="minimize">
-        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5h6" stroke="currentColor" stroke-width="1.1" /></svg>
+        <Minus :size="12" :stroke-width="1.5" />
       </button>
       <button class="win-btn" title="最大化" @click="toggleMax">
-        <svg width="10" height="10" viewBox="0 0 10 10"><rect x="2.5" y="2.5" width="5" height="5" stroke="currentColor" stroke-width="1.1" fill="none" /></svg>
+        <Square :size="10" :stroke-width="1.5" />
       </button>
       <button class="win-btn win-close" title="关闭" @click="closeWin">
-        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5" stroke="currentColor" stroke-width="1.1" /></svg>
+        <X :size="12" :stroke-width="1.5" />
       </button>
     </div>
   </header>
