@@ -89,10 +89,79 @@ export const store = reactive({
     searchFocusTick: 0,
     /** 终端配色：只有终端区跟着变，其余 UI 始终浅色 */
     termTheme: initialTermTheme(),
+    /** 字体与字号 */
+    termFont: readTermFont(),
+    /** 连接成功后自动执行的命令（只影响当前会话） */
+    loginScript: readLoginScript(),
   },
 });
 
 export type TermTheme = "dark" | "light";
+
+/** 常见等宽字体；本机没装的会由浏览器回退到下一个 */
+export const FONT_CHOICES = [
+  "Cascadia Mono",
+  "Cascadia Code",
+  "JetBrains Mono",
+  "Maple Mono",
+  "Consolas",
+  "Fira Code",
+  "Sarasa Mono SC",
+];
+
+/** 彩色提示符 + ls 彩色，POSIX/bash 通用，不会改动服务器上的文件 */
+export const COLOR_PS1_SCRIPT = [
+  "export PS1='\\[\\e[32m\\]\\u@\\h\\[\\e[0m\\]:\\[\\e[1;34m\\]\\w\\[\\e[0m\\]\\$ '",
+  "alias ls='ls --color=auto'",
+  "alias ll='ls -alF --color=auto'",
+].join("\n");
+
+export interface TermFont {
+  family: string;
+  size: number;
+}
+
+function readTermFont(): TermFont {
+  try {
+    const raw = localStorage.getItem("corelink.termFont");
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TermFont>;
+      return {
+        family: typeof parsed.family === "string" ? parsed.family : "Cascadia Mono",
+        size: typeof parsed.size === "number" ? parsed.size : 13.5,
+      };
+    }
+  } catch {
+    // 解析失败用默认值
+  }
+  return { family: "Cascadia Mono", size: 13.5 };
+}
+
+export function setTermFont(next: Partial<TermFont>) {
+  store.ui.termFont = { ...store.ui.termFont, ...next };
+  try {
+    localStorage.setItem("corelink.termFont", JSON.stringify(store.ui.termFont));
+  } catch {
+    // 忽略
+  }
+}
+
+function readLoginScript(): string {
+  try {
+    return localStorage.getItem("corelink.loginScript") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setLoginScript(text: string) {
+  store.ui.loginScript = text;
+  try {
+    localStorage.setItem("corelink.loginScript", text);
+  } catch {
+    // 忽略
+  }
+}
 
 function initialTermTheme(): TermTheme {
   try {

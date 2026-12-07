@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
-import { X, Copy, Check, KeyRound } from "lucide-vue-next";
+import { X, Copy, Check, KeyRound, Wand2 } from "lucide-vue-next";
 import { invoke } from "@tauri-apps/api/core";
-import { store, clearAllCredentials } from "../store";
+import {
+  store,
+  clearAllCredentials,
+  setTermFont,
+  setLoginScript,
+  FONT_CHOICES,
+  COLOR_PS1_SCRIPT,
+} from "../store";
 
 const sessionsPath = ref("—");
 const knownPath = ref("—");
@@ -15,6 +22,10 @@ async function clearCreds() {
   await clearAllCredentials();
   cleared.value = true;
   setTimeout(() => (cleared.value = false), 1500);
+}
+
+function fillPs1() {
+  setLoginScript(COLOR_PS1_SCRIPT);
 }
 
 watch(
@@ -64,6 +75,60 @@ function close() {
           <span class="v tabular">coreLink 0.1.0</span>
         </div>
 
+        <div class="sec-title">终端外观</div>
+
+        <div class="kv">
+          <span class="k">字体</span>
+          <select
+            class="select"
+            :value="store.ui.termFont.family"
+            @change="setTermFont({ family: ($event.target as HTMLSelectElement).value })"
+          >
+            <option v-for="f in FONT_CHOICES" :key="f" :value="f">{{ f }}</option>
+          </select>
+        </div>
+
+        <div class="kv">
+          <span class="k">字号</span>
+          <input
+            class="range"
+            type="range"
+            min="11"
+            max="20"
+            step="0.5"
+            :value="store.ui.termFont.size"
+            @input="setTermFont({ size: Number(($event.target as HTMLInputElement).value) })"
+          />
+          <span class="v tabular size-val">{{ store.ui.termFont.size }} px</span>
+        </div>
+
+        <div class="sec-title">登录后自动执行</div>
+
+        <textarea
+          class="area"
+          rows="4"
+          spellcheck="false"
+          placeholder="连接成功后自动执行一次，例如彩色提示符、ls 别名"
+          :value="store.ui.loginScript"
+          @input="setLoginScript(($event.target as HTMLTextAreaElement).value)"
+        ></textarea>
+
+        <div class="row-actions">
+          <button class="text-btn" @click="fillPs1">
+            <Wand2 :size="12" :stroke-width="1.5" />
+            填入彩色提示符
+          </button>
+          <button class="text-btn" :disabled="!store.ui.loginScript" @click="setLoginScript('')">
+            清空
+          </button>
+        </div>
+
+        <p class="note">
+          只对当前会话生效，不会改动服务器上的文件。想永久生效，把这段写进
+          <span class="mono">~/.bashrc</span>。部分程序（如 <span class="mono">ls</span>、
+          <span class="mono">git</span>）的彩色来自服务端 ANSI 输出，终端本身已经支持 256 色。
+        </p>
+
         <div class="sec-title">本地数据</div>
 
         <div class="kv">
@@ -92,7 +157,7 @@ function close() {
         <div class="kv">
           <span class="k">数量</span>
           <span class="v tabular">{{ savedCount }} 个会话</span>
-          <button class="text-btn" :disabled="!savedCount" @click="clearCreds">
+          <button class="text-btn danger" :disabled="!savedCount" @click="clearCreds">
             <KeyRound :size="12" :stroke-width="1.5" />
             {{ cleared ? "已清除" : "全部清除" }}
           </button>
@@ -219,13 +284,67 @@ function close() {
   color: var(--c-text-secondary);
 }
 .text-btn:hover:not(:disabled) {
-  border-color: var(--c-danger);
-  color: var(--c-danger);
-  background: var(--c-danger-soft);
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
 }
 .text-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+.text-btn.danger:hover:not(:disabled) {
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+  background: var(--c-danger-soft);
+}
+
+.select {
+  flex: 1 1 auto;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-subtle);
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  outline: none;
+}
+.select:focus {
+  border-color: var(--c-accent);
+}
+.range {
+  flex: 1 1 auto;
+  accent-color: var(--c-accent);
+  height: 18px;
+}
+.size-val {
+  flex: 0 0 44px;
+  text-align: right;
+  font-size: var(--fs-11);
+}
+.area {
+  width: 100%;
+  min-height: 62px;
+  padding: 6px 8px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-subtle);
+  font-family: var(--f-mono);
+  font-size: var(--fs-11);
+  line-height: 1.6;
+  color: var(--c-text-primary);
+  outline: none;
+  resize: vertical;
+}
+.area:focus {
+  border-color: var(--c-accent);
+}
+.row-actions {
+  display: flex;
+  gap: var(--s-2);
+}
+.mono {
+  font-family: var(--f-mono);
 }
 .dlg-foot {
   display: flex;

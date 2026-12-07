@@ -186,13 +186,25 @@ watch(
   }
 );
 
+// 字体/字号改动后要重算字符宽度，否则列数会错位
+watch(
+  () => store.ui.termFont,
+  async (f) => {
+    if (!term) return;
+    term.options.fontFamily = `"${f.family}",Consolas,ui-monospace,monospace`;
+    term.options.fontSize = f.size;
+    await nextTick();
+    fit?.fit();
+  },
+  { deep: true }
+);
+
 function initTerm() {
   if (!hostRef.value) return;
   term = new Terminal({
     // Windows 自带 Cascadia Mono，优于回退到 Consolas；JetBrains Mono 装了就优先用
-    fontFamily:
-      '"JetBrains Mono","Cascadia Mono","Maple Mono",Consolas,ui-monospace,monospace',
-    fontSize: 13.5,
+    fontFamily: `"${store.ui.termFont.family}",Consolas,ui-monospace,monospace`,
+    fontSize: store.ui.termFont.size,
     fontWeight: "400",
     fontWeightBold: "600",
     lineHeight: 1.5,
@@ -292,6 +304,17 @@ async function connect(acceptFingerprint?: string) {
       fit?.fit();
       term?.focus();
       syncSftp();
+    }
+
+    // 登录后自动执行（典型用途：彩色提示符、ls 别名），只作用于当前会话
+    const script = store.ui.loginScript.trim();
+    if (script && sessionId) {
+      const sid = sessionId;
+      setTimeout(() => {
+        if (sessionId === sid) {
+          invoke("pty_input", { id: sid, data: script + "\n" }).catch(() => {});
+        }
+      }, 400);
     }
   } catch (e: any) {
     setTabStatus(props.tabId, "error");
