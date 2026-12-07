@@ -141,31 +141,37 @@ const DARK_THEME = {
   brightWhite: "#f0f4f8",
 };
 
+/** Solarized Light：米黄纸感底 #fdf6e3，正文用 base00，靠色相分工而非亮度 */
 const LIGHT_THEME = {
-  background: "#fbfcfe",
-  foreground: "#1f2933",
-  cursor: "#2f6bff",
-  cursorAccent: "#ffffff",
-  selectionBackground: "#cfe1ff",
-  black: "#24292f",
-  red: "#cf222e",
-  green: "#1a7f37",
-  yellow: "#8a5d00",
-  blue: "#2f6bff",
-  magenta: "#8250df",
-  cyan: "#0b7285",
-  white: "#6b7a8f",
-  brightBlack: "#57606a",
-  brightRed: "#a40e26",
-  brightGreen: "#116329",
-  brightYellow: "#7d4e00",
-  brightBlue: "#1f5bef",
-  brightMagenta: "#6639ba",
-  brightCyan: "#0a5f6e",
-  brightWhite: "#8e9aab",
+  background: "#fdf6e3",
+  // 官方 base00 #657b83 在米黄底上只有 4.1:1，深一档到 base01 才过 4.5
+  foreground: "#586e75",
+  cursor: "#268bd2",
+  cursorAccent: "#fdf6e3",
+  selectionBackground: "#eee8d5",
+  black: "#073642",
+  red: "#dc322f",
+  green: "#859900",
+  yellow: "#b58900",
+  blue: "#268bd2",
+  magenta: "#d33682",
+  cyan: "#2aa198",
+  white: "#eee8d5",
+  // bright 系列在浅底上要压暗才有对比；官方 color15 等于背景色，会直接隐形，这里改用 base01
+  brightBlack: "#002b36",
+  brightRed: "#cb4b16",
+  brightGreen: "#586e75",
+  brightYellow: "#657b83",
+  brightBlue: "#839496",
+  brightMagenta: "#6c71c4",
+  brightCyan: "#93a1a1",
+  brightWhite: "#586e75",
 };
 
 const currentTheme = computed(() => (isDark.value ? DARK_THEME : LIGHT_THEME));
+
+/** 深色靠 4.5 兜底；浅色放宽到 3，避免 xterm 把 Solarized 的柔和色改得面目全非 */
+const minContrast = computed(() => (isDark.value ? 4.5 : 3));
 
 function toggleTheme() {
   setTermTheme(isDark.value ? "light" : "dark");
@@ -176,6 +182,7 @@ watch(
   () => {
     if (!term) return;
     term.options.theme = currentTheme.value;
+    term.options.minimumContrastRatio = minContrast.value;
   }
 );
 
@@ -196,8 +203,8 @@ function initTerm() {
     cursorInactiveStyle: "outline",
     scrollback: 10000,
     allowProposedApi: true,
-    // 自动把过淡的 ANSI 色提亮到可读，避免灰字糊在白底上
-    minimumContrastRatio: 4.5,
+    // 自动把过淡的 ANSI 色提亮到可读，避免灰字糊在底上
+    minimumContrastRatio: minContrast.value,
     drawBoldTextInBrightColors: true,
     theme: currentTheme.value,
   });
@@ -651,7 +658,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 8px 0 6px 12px;
   overflow: hidden;
-  background: #fbfcfe;
+  background: #fdf6e3;
 }
 /* 细滚动条，别把终端挤出一块白边 */
 .term-host :deep(.xterm-viewport)::-webkit-scrollbar {
