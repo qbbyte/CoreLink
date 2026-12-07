@@ -1,4 +1,5 @@
 mod creds;
+mod localfs;
 mod sessions;
 mod ssh;
 
@@ -32,6 +33,7 @@ pub fn run() {
             creds::cred_save,
             creds::cred_get,
             creds::cred_delete,
+            localfs::local_stat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running coreLink");

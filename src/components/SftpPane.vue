@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, nextTick } from "vue";
+import { computed, ref, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   ArrowUpToLine,
   ArrowDownToLine,
@@ -27,12 +30,92 @@ import {
   removeEntry,
   pickAndUpload,
   pickAndDownload,
+  uploadPaths,
   resolveUpload,
   type RemoteEntry,
 } from "../store";
 
 const connected = computed(() => store.conn.status === "online");
 const ready = computed(() => store.sftp.status === "ready");
+
+/* ---------------- 拖拽上传 ---------------- */
+
+interface LocalFileInfo {
+  path: string;
+  name: string;
+  size: number;
+  dir: boolean;
+  exists: boolean;
+}
+
+const rootRef = ref<HTMLElement>();
+/** 拖拽悬停在本面板上时高亮 */
+const dropHot = ref(false);
+/** 松手后待确认的批次：目标目录在松手那一刻定格，避免用户中途切目录导致上传到别处 */
+const pendingDrop = ref<null | { dir: string; items: LocalFileInfo[] }>(null);
+
+const dropFiles = computed(() => (pendingDrop.value?.items ?? []).filter((i) => !i.dir));
+const dropDirs = computed(() => (pendingDrop.value?.items ?? []).filter((i) => i.dir));
+const dropTotal = computed(() => dropFiles.value.reduce((s, i) => s + i.size, 0));
+
+/** 拖拽坐标是物理像素，换算成 CSS 像素再和面板矩形比 */
+function insidePanel(pos?: { x: number; y: number }) {
+  const el = rootRef.value;
+  if (!pos || !el) return false;
+  const r = el.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const x = pos.x / dpr;
+  const y = pos.y / dpr;
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+let unlistenDrag: UnlistenFn | null = null;
+
+onMounted(async () => {
+  try {
+    unlistenDrag = await getCurrentWebview().onDragDropEvent(async (e) => {
+      const p = e.payload;
+      if (p.type === "leave") {
+        dropHot.value = false;
+        return;
+      }
+      if (!ready.value) {
+        dropHot.value = false;
+        return;
+      }
+      const inside = insidePanel(p.position);
+      if (p.type === "enter" || p.type === "over") {
+        dropHot.value = inside;
+        return;
+      }
+      if (p.type === "drop") {
+        dropHot.value = false;
+        if (!inside || !p.paths.length) return;
+        try {
+          const items = await invoke<LocalFileInfo[]>("local_stat", { paths: p.paths });
+          pendingDrop.value = { dir: store.sftp.remotePath, items };
+        } catch {
+          // 取不到本地信息就不弹，避免上传到错误假设
+        }
+      }
+    });
+  } catch {
+    // 浏览器预览环境没有 Tauri 拖拽事件，忽略
+  }
+});
+
+onBeforeUnmount(() => {
+  unlistenDrag?.();
+});
+
+async function confirmDrop() {
+  const p = pendingDrop.value;
+  pendingDrop.value = null;
+  if (!p) return;
+  const paths = p.items.filter((i) => !i.dir && i.exists).map((i) => i.path);
+  if (!paths.length) return;
+  await uploadPaths(paths);
+}
 
 const crumbs = computed(() => {
   const p = store.sftp.remotePath;
@@ -157,7 +240,7 @@ function iconOf(e: { dir: boolean; name: string }) {
 </script>
 
 <template>
-  <aside class="panel sftp">
+  <aside ref="rootRef" class="panel sftp">
     <div class="panel-toolbar">
       <span class="panel-title">SFTP</span>
       <span class="dot" :class="ready ? 'dot-online' : 'dot-offline'"></span>
@@ -283,6 +366,56 @@ function iconOf(e: { dir: boolean; name: string }) {
       </p>
     </div>
 
+    <!-- 拖拽悬停提示：只在真正落在面板上时出现 -->
+    <div v-if="dropHot" class="drop-hot">
+      <ArrowDownToLine :size="20" :stroke-width="1.5" class="drop-ico" />
+      <p class="drop-title">松手即上传到</p>
+      <p class="drop-path mono">{{ store.sftp.remotePath || "/" }}</p>
+    </div>
+
+    <!-- 拖拽落点确认：目标目录在松手时定格，确认后才真正写远端 -->
+    <Teleport to="body">
+      <div v-if="pendingDrop" class="cf-mask" @click.self="pendingDrop = null">
+        <div class="cf">
+          <div class="cf-head">
+            <span class="cf-title">确认上传到远端</span>
+          </div>
+          <div class="cf-body">
+            <div class="drop-target">
+              <span class="drop-target-k">目标目录</span>
+              <span class="drop-target-v mono">{{ pendingDrop.dir || "/" }}</span>
+            </div>
+
+            <ul class="cf-list">
+              <li v-for="f in pendingDrop.items.slice(0, 8)" :key="f.path" class="drop-item">
+                <span class="ellipsis drop-nm">{{ f.name }}</span>
+                <span class="drop-sz tabular">
+                  {{ f.dir ? "文件夹" : f.exists ? fmtSize(f.size) : "不存在" }}
+                </span>
+              </li>
+              <li v-if="pendingDrop.items.length > 8" class="cf-more">
+                等 {{ pendingDrop.items.length }} 项
+              </li>
+            </ul>
+
+            <p class="cf-note drop-sum">
+              共 {{ dropFiles.length }} 个文件 · {{ fmtSize(dropTotal) }}
+            </p>
+            <p v-if="dropDirs.length" class="cf-note drop-warn">
+              {{ dropDirs.length }} 个文件夹暂不支持上传，会被跳过（可先压缩成 zip）。
+            </p>
+            <p v-if="!dropFiles.length" class="cf-note drop-warn">没有可上传的文件。</p>
+          </div>
+          <div class="cf-foot">
+            <button class="mini-btn" @click="pendingDrop = null">取消</button>
+            <button class="mini-btn primary" :disabled="!dropFiles.length" @click="confirmDrop">
+              上传 {{ dropFiles.length }} 个文件
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
     <!-- 同名覆盖确认：覆盖会丢原文件，必须显式点头 -->
     <Teleport to="body">
       <div v-if="store.sftp.pendingUpload" class="cf-mask" @click.self="store.sftp.pendingUpload = null">
@@ -316,6 +449,88 @@ function iconOf(e: { dir: boolean; name: string }) {
 .sftp {
   border-left: 1px solid var(--c-border-subtle);
   container-type: inline-size;
+  position: relative;
+}
+
+/* ---------------- 拖拽上传 ---------------- */
+.drop-hot {
+  position: absolute;
+  inset: 6px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--c-accent);
+  background: var(--c-accent-soft);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+  text-align: center;
+}
+.drop-ico {
+  color: var(--c-accent);
+}
+.drop-title {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+}
+.drop-path {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--c-accent);
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+.drop-target {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  padding: 6px 8px;
+  margin-bottom: var(--s-2);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-subtle);
+}
+.drop-target-k {
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.drop-target-v {
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  word-break: break-all;
+}
+.drop-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-family: inherit;
+}
+.drop-nm {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--c-text-secondary);
+}
+.drop-sz {
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.drop-sum {
+  margin-top: var(--s-2);
+  color: var(--c-text-secondary);
+}
+.drop-warn {
+  color: var(--c-warning);
+}
+.mono {
+  font-family: var(--f-mono);
 }
 .icon-btn {
   display: flex;

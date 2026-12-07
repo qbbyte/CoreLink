@@ -388,12 +388,16 @@ export async function removeEntry(e: RemoteEntry) {
 }
 
 export async function pickAndUpload() {
-  const id = store.conn.sessionId;
-  if (!id) return;
   const picked = await open({ multiple: true, title: "选择要上传的文件" });
   if (!picked) return;
   const paths = Array.isArray(picked) ? picked : [picked];
-  if (!paths.length) return;
+  await uploadPaths(paths);
+}
+
+/** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */
+export async function uploadPaths(paths: string[]) {
+  const id = store.conn.sessionId;
+  if (!id || !paths.length) return;
 
   // 先探同名，避免 create() 直接截断覆盖
   let conflicts: string[] = [];
