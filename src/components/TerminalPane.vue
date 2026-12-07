@@ -13,6 +13,21 @@ const form = ref({ host: "", port: 22, user: "root", password: "" });
 const busy = ref(false);
 const errMsg = ref("");
 
+interface PendingKey {
+  host: string;
+  port: number;
+  fingerprint: string;
+  keyType: string;
+}
+interface MismatchInfo {
+  host: string;
+  port: number;
+  fingerprint: string;
+  storedFingerprint: string;
+}
+const pendingKey = ref<PendingKey | null>(null);
+const mismatch = ref<MismatchInfo | null>(null);
+
 let term: Terminal | null = null;
 let fit: FitAddon | null = null;
 let sessionId = "";
@@ -101,23 +116,24 @@ function initTerm() {
   ro.observe(hostRef.value);
 }
 
-async function connect() {
+async function connect(acceptFingerprint?: string) {
   if (busy.value) return;
   busy.value = true;
   errMsg.value = "";
   try {
-    const res = await invoke<{ session_id: string; banner: string }>("ssh_connect", {
+    const res = await invoke<{ session_id: string; banner: string; fingerprint: string }>("ssh_connect", {
       opts: {
         host: form.value.host,
         port: Number(form.value.port) || 22,
         user: form.value.user,
         password: form.value.password,
+        acceptFingerprint: acceptFingerprint ?? null,
       },
     });
     sessionId = res.session_id;
     store.conn.status = "online";
     store.conn.sessionId = sessionId;
-    store.conn.message = res.banner;
+    store.conn.message = `${res.banner} · ${res.fingerprint.slice(0, 20)}…`;
     const tab = store.tabs.find((t) => t.id === store.activeTab);
     if (tab) tab.status = "online";
 
@@ -139,11 +155,43 @@ async function connect() {
     fit?.fit();
     term?.focus();
   } catch (e: any) {
-    errMsg.value = String(e ?? "连接失败");
     store.conn.status = "error";
+    const err = e as { kind?: string; message?: string } & Record<string, any>;
+    if (err?.kind === "hostKeyUnknown") {
+      pendingKey.value = {
+        host: err.host,
+        port: err.port,
+        fingerprint: err.fingerprint,
+        keyType: err.keyType,
+      };
+    } else if (err?.kind === "hostKeyMismatch") {
+      mismatch.value = {
+        host: err.host,
+        port: err.port,
+        fingerprint: err.fingerprint,
+        storedFingerprint: err.storedFingerprint,
+      };
+    } else {
+      errMsg.value = err?.message ?? String(e);
+    }
   } finally {
     busy.value = false;
   }
+}
+
+async function trustAndConnect() {
+  const p = pendingKey.value;
+  if (!p) return;
+  pendingKey.value = null;
+  await connect(p.fingerprint);
+}
+
+async function forgetAndRetry() {
+  const m = mismatch.value;
+  if (!m) return;
+  await invoke("forget_host", { host: m.host, port: m.port }).catch(() => {});
+  mismatch.value = null;
+  await connect();
 }
 
 function disconnect() {
@@ -190,11 +238,74 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="hostRef" class="term-host"></div>
+
+    <!-- 首次连接：TOFU 确认 -->
+    <div v-if="pendingKey" class="hk-mask">
+      <div class="hk-card">
+        <div class="hk-head">
+          <span class="hk-dot warn"></span>
+          <span class="hk-title">首次连接该主机</span>
+        </div>
+        <div class="hk-body">
+          <div class="hk-row">
+            <span class="hk-k">主机</span>
+            <span class="hk-v mono">{{ pendingKey.host }}:{{ pendingKey.port }}</span>
+          </div>
+          <div class="hk-row">
+            <span class="hk-k">密钥类型</span>
+            <span class="hk-v mono">{{ pendingKey.keyType }}</span>
+          </div>
+          <div class="hk-row">
+            <span class="hk-k">指纹</span>
+            <span class="hk-v mono fp">{{ pendingKey.fingerprint }}</span>
+          </div>
+          <p class="hk-note">
+            请与服务器管理员核对指纹。信任后写入 known_hosts，后续指纹变化将被直接阻断。
+          </p>
+        </div>
+        <div class="hk-foot">
+          <button class="btn-ghost btn-tiny" @click="pendingKey = null">取消</button>
+          <button class="btn-primary btn-tiny" @click="trustAndConnect">信任并连接</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 指纹变化：强制阻断 -->
+    <div v-else-if="mismatch" class="hk-mask">
+      <div class="hk-card">
+        <div class="hk-head">
+          <span class="hk-dot danger"></span>
+          <span class="hk-title danger-text">主机密钥已变化，连接已阻断</span>
+        </div>
+        <div class="hk-body">
+          <div class="hk-row">
+            <span class="hk-k">主机</span>
+            <span class="hk-v mono">{{ mismatch.host }}:{{ mismatch.port }}</span>
+          </div>
+          <div class="hk-row">
+            <span class="hk-k">已保存</span>
+            <span class="hk-v mono fp">{{ mismatch.storedFingerprint }}</span>
+          </div>
+          <div class="hk-row">
+            <span class="hk-k">本次提供</span>
+            <span class="hk-v mono fp">{{ mismatch.fingerprint }}</span>
+          </div>
+          <p class="hk-note">
+            可能原因：服务器重装、密钥轮换，或中间人攻击。确认无误后才能移除旧记录重新信任。
+          </p>
+        </div>
+        <div class="hk-foot">
+          <button class="btn-ghost btn-tiny" @click="mismatch = null">取消</button>
+          <button class="btn-danger btn-tiny" @click="forgetAndRetry">移除旧记录并重连</button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .work {
+  position: relative;
   min-width: 0;
 }
 .sep {
@@ -295,5 +406,103 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 4px 0 0 8px;
   overflow: hidden;
+}
+
+/* ---------------- 主机密钥确认层 ---------------- */
+.hk-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(238, 242, 248, 0.6);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  z-index: 5;
+}
+.hk-card {
+  width: 420px;
+  max-width: calc(100% - 48px);
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-border),
+    0 8px 32px rgba(28, 42, 66, 0.14);
+  overflow: hidden;
+}
+.hk-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 var(--pad-dialog-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+.hk-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.hk-dot.warn {
+  background: var(--c-warning);
+}
+.hk-dot.danger {
+  background: var(--c-danger);
+}
+.hk-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.danger-text {
+  color: var(--c-danger);
+}
+.hk-body {
+  padding: var(--pad-dialog-y) var(--pad-dialog-x);
+}
+.hk-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  padding: 3px 0;
+}
+.hk-k {
+  flex: 0 0 60px;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.hk-v {
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  word-break: break-all;
+}
+.mono {
+  font-family: var(--f-mono);
+}
+.fp {
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.hk-note {
+  margin: var(--s-3) 0 0;
+  font-size: var(--fs-11);
+  line-height: 1.6;
+  color: var(--c-text-tertiary);
+}
+.hk-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding: 10px var(--pad-dialog-x);
+  border-top: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+}
+.btn-danger {
+  border: 1px solid rgba(207, 34, 46, 0.4);
+  color: var(--c-danger);
+  background: transparent;
+}
+.btn-danger:hover {
+  background: var(--c-danger-soft);
 }
 </style>

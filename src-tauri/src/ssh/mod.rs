@@ -1,39 +1,96 @@
+mod known_hosts;
+
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-use russh::client::{self};
+use russh::client;
+use russh::keys::{HashAlg, PublicKey};
 use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::mpsc;
 
-/// 主机密钥校验回调。
-/// TODO(M1): 接入 known_hosts + TOFU，指纹变更必须阻断连接（PRD F-81）。
-pub struct ClientHandler;
+// ---------------------------------------------------------------- 主机密钥校验
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyState {
+    Trusted,
+    TrustedNew,
+    Unknown,
+    Mismatch,
+}
+
+#[derive(Clone)]
+struct KeyOutcome {
+    state: KeyState,
+    fingerprint: String,
+    openssh: String,
+    stored_fingerprint: String,
+}
+
+/// TOFU 校验器：已知且一致 → 放行；已知但不一致 → 阻断；未知 → 阻断并回传指纹，等用户确认。
+pub struct ClientHandler {
+    hostkey: String,
+    known_path: PathBuf,
+    accept_fingerprint: Option<String>,
+    outcome: Arc<Mutex<Option<KeyOutcome>>>,
+}
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
 
-    async fn check_server_key(
-        &mut self,
-        _server_public_key: &russh::keys::PublicKey,
-    ) -> Result<bool, Self::Error> {
-        Ok(true)
+    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {
+        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        let openssh = match key.to_openssh() {
+            Ok(s) => s,
+            Err(_) => return Ok(false),
+        };
+
+        let stored = known_hosts::lookup(&self.known_path, &self.hostkey);
+
+        let (allowed, state, stored_fp) = match stored {
+            Some(old) => {
+                if old.trim() == openssh.trim() {
+                    (true, KeyState::Trusted, String::new())
+                } else {
+                    let fp = PublicKey::from_openssh(old.trim())
+                        .map(|k| k.fingerprint(HashAlg::Sha256).to_string())
+                        .unwrap_or_else(|_| "无法解析".to_string());
+                    (false, KeyState::Mismatch, fp)
+                }
+            }
+            None => {
+                let accepted = self
+                    .accept_fingerprint
+                    .as_deref()
+                    .map(|fp| fp == fingerprint)
+                    .unwrap_or(false);
+                if accepted {
+                    let _ = known_hosts::append(&self.known_path, &self.hostkey, &openssh);
+                    (true, KeyState::TrustedNew, String::new())
+                } else {
+                    (false, KeyState::Unknown, String::new())
+                }
+            }
+        };
+
+        if let Ok(mut guard) = self.outcome.lock() {
+            *guard = Some(KeyOutcome {
+                state,
+                fingerprint,
+                openssh,
+                stored_fingerprint: stored_fp,
+            });
+        }
+
+        Ok(allowed)
     }
 }
 
-enum Cmd {
-    Data(Vec<u8>),
-    Resize(u32, u32),
-    Close,
-}
-
-#[derive(Default)]
-pub struct SshState {
-    sessions: Mutex<HashMap<String, mpsc::Sender<Cmd>>>,
-}
+// ---------------------------------------------------------------- 数据模型
 
 #[derive(Deserialize)]
 pub struct ConnectOpts {
@@ -41,12 +98,44 @@ pub struct ConnectOpts {
     pub port: u16,
     pub user: String,
     pub password: String,
+    /// 用户已确认过的主机指纹；第二次连接时回传，用于把公钥写入 known_hosts。
+    #[serde(default)]
+    pub accept_fingerprint: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct ConnectResult {
     pub session_id: String,
     pub banner: String,
+    pub fingerprint: String,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ConnectError {
+    HostKeyUnknown {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        key_type: String,
+    },
+    HostKeyMismatch {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        stored_fingerprint: String,
+    },
+    Other {
+        message: String,
+    },
+}
+
+impl ConnectError {
+    fn other(msg: impl Into<String>) -> Self {
+        ConnectError::Other {
+            message: msg.into(),
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -60,49 +149,117 @@ struct PtyExit {
     id: String,
 }
 
-/// 建立连接 → 认证 → 申请 PTY → 启动 shell，并在同一 transport 上持续泵送数据。
+enum Cmd {
+    Data(Vec<u8>),
+    Resize(u32, u32),
+    Close,
+}
+
+pub struct SshState {
+    sessions: Mutex<HashMap<String, mpsc::Sender<Cmd>>>,
+    known_path: PathBuf,
+}
+
+impl Default for SshState {
+    fn default() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            known_path: known_hosts::default_path(),
+        }
+    }
+}
+
+impl SshState {
+    fn sender(&self, id: &str) -> Option<mpsc::Sender<Cmd>> {
+        self.sessions.lock().ok()?.get(id).cloned()
+    }
+}
+
+// ---------------------------------------------------------------- 命令
+
 #[tauri::command]
 pub async fn ssh_connect(
     app: AppHandle,
     state: State<'_, SshState>,
     opts: ConnectOpts,
-) -> Result<ConnectResult, String> {
+) -> Result<ConnectResult, ConnectError> {
     if opts.host.trim().is_empty() {
-        return Err("主机地址不能为空".into());
+        return Err(ConnectError::other("主机地址不能为空"));
     }
+
+    let hostkey = known_hosts::host_key(&opts.host, opts.port);
+    let known_path = state.known_path.clone();
+    let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
+
+    let handler = ClientHandler {
+        hostkey: hostkey.clone(),
+        known_path,
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        outcome: outcome.clone(),
+    };
 
     let config = Arc::new(client::Config {
         inactivity_timeout: Some(Duration::from_secs(30)),
         ..Default::default()
     });
 
-    let mut handle = client::connect(config, (opts.host.as_str(), opts.port), ClientHandler)
-        .await
-        .map_err(|e| format!("连接失败：{e}"))?;
+    let mut handle = match client::connect(config, (opts.host.as_str(), opts.port), handler).await {
+        Ok(h) => h,
+        Err(e) => {
+            let recorded = outcome.lock().ok().and_then(|g| g.clone());
+            return Err(match recorded {
+                Some(o) if o.state == KeyState::Unknown => ConnectError::HostKeyUnknown {
+                    host: opts.host.clone(),
+                    port: opts.port,
+                    fingerprint: o.fingerprint.clone(),
+                    key_type: o
+                        .openssh
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("unknown")
+                        .to_string(),
+                },
+                Some(o) if o.state == KeyState::Mismatch => ConnectError::HostKeyMismatch {
+                    host: opts.host.clone(),
+                    port: opts.port,
+                    fingerprint: o.fingerprint.clone(),
+                    stored_fingerprint: o.stored_fingerprint.clone(),
+                },
+                _ => ConnectError::other(format!("连接失败：{e}")),
+            });
+        }
+    };
+
+    let fingerprint = outcome
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map(|o| o.fingerprint)
+        .unwrap_or_default();
 
     let auth = handle
         .authenticate_password(opts.user.clone(), opts.password.clone())
         .await
-        .map_err(|e| format!("认证失败：{e}"))?;
+        .map_err(|e| ConnectError::other(format!("认证失败：{e}")))?;
 
     if !auth.success() {
-        return Err("认证失败：用户名或密码错误".into());
+        return Err(ConnectError::other("认证失败：用户名或密码错误"));
     }
 
     let mut channel = handle
         .channel_open_session()
         .await
-        .map_err(|e| format!("打开会话通道失败：{e}"))?;
+        .map_err(|e| ConnectError::other(format!("打开会话通道失败：{e}")))?;
 
     channel
         .request_pty(true, "xterm-256color", 120, 32, 0, 0, &[])
         .await
-        .map_err(|e| format!("申请 PTY 失败：{e}"))?;
+        .map_err(|e| ConnectError::other(format!("申请 PTY 失败：{e}")))?;
 
     channel
         .request_shell(true)
         .await
-        .map_err(|e| format!("启动 shell 失败：{e}"))?;
+        .map_err(|e| ConnectError::other(format!("启动 shell 失败：{e}")))?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, mut rx) = mpsc::channel::<Cmd>(64);
@@ -115,31 +272,23 @@ pub async fn ssh_connect(
             tokio::select! {
                 msg = channel.wait() => match msg {
                     Some(ChannelMsg::Data { data }) => {
-                        let _ = app_handle.emit(
-                            "pty:data",
-                            PtyData {
-                                id: task_id.clone(),
-                                data: B64.encode(&data[..]),
-                            },
-                        );
+                        let _ = app_handle.emit("pty:data", PtyData {
+                            id: task_id.clone(),
+                            data: B64.encode(&data[..]),
+                        });
                     }
                     Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        let _ = app_handle.emit(
-                            "pty:data",
-                            PtyData {
-                                id: task_id.clone(),
-                                data: B64.encode(&data[..]),
-                            },
-                        );
+                        let _ = app_handle.emit("pty:data", PtyData {
+                            id: task_id.clone(),
+                            data: B64.encode(&data[..]),
+                        });
                     }
                     Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
                     _ => {}
                 },
                 cmd = rx.recv() => match cmd {
                     Some(Cmd::Data(bytes)) => {
-                        if channel.data(&bytes[..]).await.is_err() {
-                            break;
-                        }
+                        if channel.data(&bytes[..]).await.is_err() { break; }
                     }
                     Some(Cmd::Resize(cols, rows)) => {
                         let _ = channel.window_change(cols, rows, 0, 0).await;
@@ -156,12 +305,13 @@ pub async fn ssh_connect(
     state
         .sessions
         .lock()
-        .map_err(|_| "会话表锁定失败".to_string())?
+        .map_err(|_| ConnectError::other("会话表锁定失败"))?
         .insert(id.clone(), tx);
 
     Ok(ConnectResult {
         session_id: id,
         banner: format!("{}@{}:{}", opts.user, opts.host, opts.port),
+        fingerprint,
     })
 }
 
@@ -171,14 +321,7 @@ pub async fn pty_input(
     id: String,
     data: String,
 ) -> Result<(), String> {
-    let tx = state
-        .sessions
-        .lock()
-        .map_err(|_| "会话表锁定失败".to_string())?
-        .get(&id)
-        .cloned();
-
-    match tx {
+    match state.sender(&id) {
         Some(tx) => tx
             .send(Cmd::Data(data.into_bytes()))
             .await
@@ -194,14 +337,7 @@ pub async fn pty_resize(
     cols: u32,
     rows: u32,
 ) -> Result<(), String> {
-    let tx = state
-        .sessions
-        .lock()
-        .map_err(|_| "会话表锁定失败".to_string())?
-        .get(&id)
-        .cloned();
-
-    if let Some(tx) = tx {
+    if let Some(tx) = state.sender(&id) {
         let _ = tx.send(Cmd::Resize(cols.max(1), rows.max(1))).await;
     }
     Ok(())
@@ -219,4 +355,15 @@ pub async fn ssh_disconnect(state: State<'_, SshState>, id: String) -> Result<()
         let _ = tx.send(Cmd::Close).await;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn known_hosts_path(state: State<'_, SshState>) -> String {
+    state.known_path.display().to_string()
+}
+
+#[tauri::command]
+pub fn forget_host(state: State<'_, SshState>, host: String, port: u16) -> Result<(), String> {
+    let hostkey = known_hosts::host_key(&host, port);
+    known_hosts::remove(&state.known_path, &hostkey).map_err(|e| format!("写入 known_hosts 失败：{e}"))
 }

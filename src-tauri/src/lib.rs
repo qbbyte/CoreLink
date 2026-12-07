@@ -10,6 +10,8 @@ pub fn run() {
             ssh::pty_input,
             ssh::pty_resize,
             ssh::ssh_disconnect,
+            ssh::known_hosts_path,
+            ssh::forget_host,
         ])
         .run(tauri::generate_context!())
         .expect("error while running coreLink");

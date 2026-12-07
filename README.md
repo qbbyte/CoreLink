@@ -38,14 +38,10 @@ src-tauri/
 - 浅色液态玻璃：标题栏、图标栏、状态栏使用 `.glass-bar` / 玻璃底。
 - SSH 连接 → 密码认证 → PTY → shell，输出经 **base64 + 流式 TextDecoder** 送到 xterm，跨包截断的多字节字符不乱码。
 - 终端输入转发、窗口尺寸同步（`pty_resize`）、断开连接。
+- **主机密钥校验（known_hosts + TOFU）**：首次连接弹出指纹确认，确认后写入 `%APPDATA%\coreLink\known_hosts`（OpenSSH 兼容格式）；指纹变化直接阻断并给出已保存/本次提供两个指纹，需手动移除旧记录（`forget_host`）。
 - 会话树 / 标签 / 文件列表 / 传输队列的静态数据与交互骨架。
 
 ## 尚未接入（对应 PRD）
 
 - SFTP 通道（M2）：`SftpPane` 目前是静态数据，需要在同一 `Handle` 上 `channel_open_session` + `SftpSession::new`。
-- known_hosts / TOFU 校验：当前 `check_server_key` 直接返回 `Ok(true)`，上线前必须替换（F-81）。
 - 私钥与 Agent 认证、跳板机、端口转发、断点续传、命令广播。
-
-## 注意
-
-`check_server_key` 目前放行所有主机密钥，仅供本地开发调试，切勿连生产环境。
