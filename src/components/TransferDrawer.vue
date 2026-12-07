@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import { ArrowUp, ArrowDown, Pause, Play, X } from "lucide-vue-next";
+import { ArrowUp, ArrowDown, Pause, Play, X, Inbox } from "lucide-vue-next";
 import { store, fmtSize, fmtSpeed } from "../store";
 
 const filter = ref<"all" | "running" | "done">("all");
@@ -11,9 +11,28 @@ const list = computed(() => {
   return store.transfers.filter((t) => t.status === "done");
 });
 
+const runningCount = computed(
+  () => store.transfers.filter((t) => t.status === "running").length
+);
+
 function pct(t: { size: number; transferred: number }) {
   if (!t.size) return 0;
   return Math.min(100, Math.round((t.transferred / t.size) * 100));
+}
+
+function labelOf(s: string) {
+  switch (s) {
+    case "done":
+      return "完成";
+    case "failed":
+      return "失败";
+    case "paused":
+      return "已暂停";
+    case "queued":
+      return "排队中";
+    default:
+      return "";
+  }
 }
 </script>
 
@@ -21,51 +40,55 @@ function pct(t: { size: number; transferred: number }) {
   <section class="panel drawer">
     <div class="panel-toolbar">
       <span class="panel-title">传输队列</span>
-      <span class="badge tabular">{{ store.transfers.filter((t) => t.status === "running").length }}</span>
+      <span v-if="runningCount" class="badge tabular">{{ runningCount }}</span>
       <div class="segs">
         <button class="seg" :class="{ 'seg-on': filter === 'all' }" @click="filter = 'all'">全部</button>
         <button class="seg" :class="{ 'seg-on': filter === 'running' }" @click="filter = 'running'">进行中</button>
         <button class="seg" :class="{ 'seg-on': filter === 'done' }" @click="filter = 'done'">已完成</button>
       </div>
       <span class="grow"></span>
-      <button class="link">全部暂停</button>
-      <button class="link">清空已完成</button>
+      <button class="link" :disabled="!store.transfers.length">全部暂停</button>
+      <button class="link" :disabled="!store.transfers.length">清空已完成</button>
     </div>
 
     <div class="scroll-y rows">
-      <div v-for="t in list" :key="t.id" class="task">
-        <span class="dir" :class="t.dir === 'up' ? 'dir-up' : 'dir-down'">
-          <component :is="t.dir === 'up' ? ArrowUp : ArrowDown" :size="12" :stroke-width="1.5" />
-        </span>
-        <span class="tname ellipsis">{{ t.name }}</span>
-        <span class="tpath ellipsis tabular">{{ t.target }}</span>
-        <span class="tstate">
-          <template v-if="t.status === 'done'">
-            <span class="tag tag-success">完成</span>
-          </template>
-          <template v-else-if="t.status === 'failed'">
-            <span class="tag tag-danger">失败</span>
-          </template>
-          <template v-else>
-            <span class="tsize tabular">{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span>
-          </template>
-        </span>
-        <span class="tspeed tabular">{{ t.status === "running" ? fmtSpeed(t.speed) : "—" }}</span>
-        <span class="tact">
-          <button class="mini" :title="t.status === 'running' ? '暂停' : '开始'">
-            <component
-              :is="t.status === 'running' ? Pause : Play"
-              :size="11"
-              :stroke-width="1.5"
-            />
-          </button>
-          <button class="mini" title="取消">
-            <X :size="11" :stroke-width="1.5" />
-          </button>
-        </span>
-        <span class="bar">
-          <span class="bar-in" :class="{ 'bar-done': t.status === 'done' }" :style="{ width: pct(t) + '%' }"></span>
-        </span>
+      <template v-if="list.length">
+        <div v-for="t in list" :key="t.id" class="task">
+          <span class="dir" :class="t.dir === 'up' ? 'dir-up' : 'dir-down'">
+            <component :is="t.dir === 'up' ? ArrowUp : ArrowDown" :size="12" :stroke-width="1.5" />
+          </span>
+          <span class="tname ellipsis">{{ t.name }}</span>
+          <span class="tpath ellipsis tabular">{{ t.target }}</span>
+          <span class="tstate">
+            <span v-if="t.status === 'done'" class="tag tag-success">完成</span>
+            <span v-else-if="t.status === 'failed'" class="tag tag-danger">失败</span>
+            <span v-else-if="t.status === 'paused'" class="tag tag-warning">已暂停</span>
+            <span v-else class="tsize tabular">{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span>
+          </span>
+          <span class="tspeed tabular">
+            {{ t.status === "running" ? fmtSpeed(t.speed) : labelOf(t.status) }}
+          </span>
+          <span class="tact">
+            <button class="mini" :title="t.status === 'running' ? '暂停' : '开始'">
+              <component :is="t.status === 'running' ? Pause : Play" :size="11" :stroke-width="1.5" />
+            </button>
+            <button class="mini" title="取消">
+              <X :size="11" :stroke-width="1.5" />
+            </button>
+          </span>
+          <span class="bar">
+            <span
+              class="bar-in"
+              :class="{ 'bar-done': t.status === 'done', 'bar-fail': t.status === 'failed' }"
+              :style="{ width: pct(t) + '%' }"
+            ></span>
+          </span>
+        </div>
+      </template>
+
+      <div v-else class="empty">
+        <Inbox :size="16" :stroke-width="1.5" class="empty-icon" />
+        <span>{{ store.transfers.length ? "当前筛选下没有任务" : "暂无传输任务" }}</span>
       </div>
     </div>
   </section>
@@ -114,9 +137,13 @@ function pct(t: { size: number; transferred: number }) {
   height: 22px;
   border-radius: var(--r-xs);
 }
-.link:hover {
+.link:hover:not(:disabled) {
   background: var(--c-bg-hover);
   color: var(--c-accent);
+}
+.link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .rows {
@@ -204,5 +231,21 @@ function pct(t: { size: number; transferred: number }) {
 }
 .bar-done {
   background: var(--c-success);
+}
+.bar-fail {
+  background: var(--c-danger);
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  font-size: var(--fs-12);
+  color: var(--c-text-tertiary);
+}
+.empty-icon {
+  color: var(--c-text-disabled);
 }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Plus, X, Minus, Square } from "lucide-vue-next";
-import { store, closeTab, selectSession } from "../store";
+import { store, closeTab, selectTab } from "../store";
 
 // 在纯浏览器环境（如 vite 预览）下 window API 不存在，避免模块顶层崩溃
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -31,7 +31,7 @@ async function closeWin() {
         :key="t.id"
         class="tab"
         :class="{ 'tab-active': t.id === store.activeTab }"
-        @click="selectSession(t.id)"
+        @click="selectTab(t.id)"
       >
         <span class="dot" :class="t.status === 'online' ? 'dot-online' : 'dot-offline'"></span>
         <span class="tab-name ellipsis">{{ t.name }}</span>

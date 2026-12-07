@@ -1,0 +1,105 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SessionMeta {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub group: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+}
+
+fn base_dir() -> PathBuf {
+    std::env::var("APPDATA")
+        .ok()
+        .map(PathBuf::from)
+        .or_else(|| std::env::var("HOME").ok().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("coreLink")
+}
+
+fn file_path() -> PathBuf {
+    base_dir().join("sessions.json")
+}
+
+fn read_all() -> Result<Vec<SessionMeta>, String> {
+    let path = file_path();
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("读取会话文件失败：{e}"))?;
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(&text).map_err(|e| format!("解析会话文件失败：{e}"))
+}
+
+fn write_all(list: &[SessionMeta]) -> Result<(), String> {
+    let dir = base_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败：{e}"))?;
+    let path = file_path();
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(list).map_err(|e| format!("序列化失败：{e}"))?;
+    fs::write(&tmp, text).map_err(|e| format!("写入临时文件失败：{e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("替换会话文件失败：{e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sessions_list() -> Result<Vec<SessionMeta>, String> {
+    read_all()
+}
+
+/// 新增或更新（按 id 判定），返回写入后的完整列表。
+#[tauri::command]
+pub fn session_upsert(meta: SessionMeta) -> Result<Vec<SessionMeta>, String> {
+    let mut list = read_all()?;
+    let mut meta = meta;
+    meta.name = meta.name.trim().to_string();
+    meta.host = meta.host.trim().to_string();
+    meta.user = meta.user.trim().to_string();
+    meta.group = meta.group.trim().to_string();
+
+    if meta.name.is_empty() {
+        return Err("会话名称不能为空".into());
+    }
+    if meta.host.is_empty() {
+        return Err("主机地址不能为空".into());
+    }
+    if meta.user.is_empty() {
+        return Err("用户名不能为空".into());
+    }
+    if meta.port == 0 {
+        meta.port = 22;
+    }
+
+    match list.iter_mut().find(|s| s.id == meta.id) {
+        Some(old) => *old = meta,
+        None => {
+            if list.iter().any(|s| s.name == meta.name) {
+                return Err(format!("已存在同名会话：{}", meta.name));
+            }
+            list.push(meta);
+        }
+    }
+    write_all(&list)?;
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn session_delete(id: String) -> Result<Vec<SessionMeta>, String> {
+    let mut list = read_all()?;
+    list.retain(|s| s.id != id);
+    write_all(&list)?;
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn sessions_path() -> String {
+    file_path().display().to_string()
+}
+

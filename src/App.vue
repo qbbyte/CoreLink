@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onMounted } from "vue";
 import TitleBar from "./components/TitleBar.vue";
 import ActivityBar from "./components/ActivityBar.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
@@ -6,6 +7,10 @@ import TerminalPane from "./components/TerminalPane.vue";
 import SftpPane from "./components/SftpPane.vue";
 import TransferDrawer from "./components/TransferDrawer.vue";
 import StatusBar from "./components/StatusBar.vue";
+import NewSessionDialog from "./components/NewSessionDialog.vue";
+import { loadSessions } from "./store";
+
+onMounted(loadSessions);
 </script>
 
 <template>
@@ -19,5 +24,6 @@ import StatusBar from "./components/StatusBar.vue";
       <TransferDrawer class="area-drawer" />
       <StatusBar class="area-status" />
     </div>
+    <NewSessionDialog />
   </div>
 </template>

@@ -26,11 +26,12 @@ const dotClass = computed(() => {
   }
 });
 
-const speed = computed(() =>
-  store.transfers
+const speed = computed(() => {
+  const total = store.transfers
     .filter((t) => t.status === "running")
-    .reduce((a, t) => a + t.speed, 0)
-);
+    .reduce((a, t) => a + t.speed, 0);
+  return total > 0 ? fmtSpeed(total) : "—";
+});
 </script>
 
 <template>
@@ -40,15 +41,15 @@ const speed = computed(() =>
       {{ label }}
     </span>
     <span class="sep"></span>
-    <span class="item tabular">{{ store.conn.message || store.activeId || "—" }}</span>
+    <span class="item tabular">{{ store.conn.banner || "—" }}</span>
     <span class="sep"></span>
-    <span class="item tabular">{{ store.conn.latency }}ms</span>
+    <span class="item tabular">{{ store.conn.latency === null ? "—" : store.conn.latency + "ms" }}</span>
     <span class="grow"></span>
-    <span class="item">{{ store.conn.encoding }}</span>
+    <span class="item">{{ store.conn.status === "online" ? store.conn.encoding : "—" }}</span>
     <span class="sep"></span>
-    <span class="item">{{ store.conn.term }}</span>
+    <span class="item">{{ store.conn.status === "online" ? store.conn.term : "—" }}</span>
     <span class="sep"></span>
-    <span class="item tabular">{{ fmtSpeed(speed) }}</span>
+    <span class="item tabular">{{ speed }}</span>
   </footer>
 </template>
 

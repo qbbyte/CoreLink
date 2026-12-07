@@ -9,22 +9,21 @@ import {
   FileCode,
   FileArchive,
   File,
+  FolderOpen,
 } from "lucide-vue-next";
 import { store, fmtSize } from "../store";
 
+const connected = computed(() => store.sftp.connected);
+
 const crumbs = computed(() => {
   const p = store.sftp.remotePath;
+  if (!p) return [];
   const parts = p.split("/").filter(Boolean);
   return [{ label: "/", path: "/" }, ...parts.map((s, i) => ({
     label: s,
     path: "/" + parts.slice(0, i + 1).join("/"),
   }))];
 });
-
-function enter(name: string) {
-  const base = store.sftp.remotePath === "/" ? "" : store.sftp.remotePath;
-  store.sftp.remotePath = `${base}/${name}`;
-}
 
 /** 统一 14px / 1.5px 线宽，仅颜色按类型区分 */
 function iconOf(e: { dir: boolean; name: string }) {
@@ -43,59 +42,62 @@ function iconOf(e: { dir: boolean; name: string }) {
   <aside class="panel sftp">
     <div class="panel-toolbar">
       <span class="panel-title">SFTP</span>
-      <span class="dot dot-online"></span>
+      <span class="dot" :class="connected ? 'dot-online' : 'dot-offline'"></span>
       <span class="grow"></span>
-      <button class="icon-btn" title="上传">
+      <button class="icon-btn" title="上传（SFTP 未接入）" disabled>
         <ArrowUpToLine :size="13" :stroke-width="1.5" />
       </button>
-      <button class="icon-btn" title="新建文件夹">
+      <button class="icon-btn" title="新建文件夹（SFTP 未接入）" disabled>
         <FolderPlus :size="13" :stroke-width="1.5" />
       </button>
-      <button class="icon-btn" title="刷新">
+      <button class="icon-btn" title="刷新（SFTP 未接入）" disabled>
         <RefreshCw :size="13" :stroke-width="1.5" />
       </button>
     </div>
 
-    <div class="crumbs">
-      <template v-for="(c, i) in crumbs" :key="c.path">
-        <span v-if="i > 0" class="slash">/</span>
-        <button class="crumb">{{ c.label }}</button>
-      </template>
-    </div>
-
-    <div class="col-head">
-      <span class="c-name">名称</span>
-      <span class="c-size">大小</span>
-      <span class="c-mtime">修改时间</span>
-    </div>
-
-    <div class="scroll-y rows">
-      <div
-        v-for="e in store.sftp.entries"
-        :key="e.name"
-        class="row-file"
-        @dblclick="e.dir && enter(e.name)"
-      >
-        <span class="c-name namecell">
-          <component
-            :is="iconOf(e).icon"
-            :size="14"
-            :stroke-width="1.5"
-            class="ficon"
-            :style="{ color: iconOf(e).color }"
-          />
-          <span class="ellipsis">{{ e.name }}</span>
-        </span>
-        <span class="c-size tabular dim">{{ e.dir ? "—" : fmtSize(e.size) }}</span>
-        <span class="c-mtime tabular dim">{{ e.mtime }}</span>
+    <template v-if="connected && crumbs.length">
+      <div class="crumbs">
+        <template v-for="(c, i) in crumbs" :key="c.path">
+          <span v-if="i > 0" class="slash">/</span>
+          <button class="crumb">{{ c.label }}</button>
+        </template>
       </div>
-      <div v-if="!store.sftp.entries.length" class="empty">空目录</div>
-    </div>
 
-    <div class="sftp-foot">
-      <span class="dim">{{ store.sftp.entries.length }} 项</span>
-      <span class="grow"></span>
-      <span class="dim">M2 接入 SFTP 通道</span>
+      <div class="col-head">
+        <span class="c-name">名称</span>
+        <span class="c-size">大小</span>
+        <span class="c-mtime">修改时间</span>
+      </div>
+
+      <div class="scroll-y rows">
+        <div v-for="e in store.sftp.entries" :key="e.name" class="row-file">
+          <span class="c-name namecell">
+            <component
+              :is="iconOf(e).icon"
+              :size="14"
+              :stroke-width="1.5"
+              class="ficon"
+              :style="{ color: iconOf(e).color }"
+            />
+            <span class="ellipsis">{{ e.name }}</span>
+          </span>
+          <span class="c-size tabular dim">{{ e.dir ? "—" : fmtSize(e.size) }}</span>
+          <span class="c-mtime tabular dim">{{ e.mtime }}</span>
+        </div>
+        <div v-if="!store.sftp.entries.length" class="empty">空目录</div>
+      </div>
+
+      <div class="sftp-foot">
+        <span class="dim">{{ store.sftp.entries.length }} 项</span>
+      </div>
+    </template>
+
+    <div v-else class="empty-state">
+      <FolderOpen :size="18" :stroke-width="1.5" class="empty-icon" />
+      <p class="empty-title">SFTP 通道尚未接入</p>
+      <p class="empty-note">
+        接入后会与当前终端共享同一条 SSH 连接，<br />这里显示远端目录并支持拖拽传输。
+      </p>
     </div>
   </aside>
 </template>
@@ -114,9 +116,13 @@ function iconOf(e: { dir: boolean; name: string }) {
   border-radius: var(--r-xs);
   color: var(--c-text-tertiary);
 }
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--c-bg-hover);
   color: var(--c-text-primary);
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .crumbs {
@@ -132,9 +138,6 @@ function iconOf(e: { dir: boolean; name: string }) {
   font-size: var(--fs-12);
   color: var(--c-text-secondary);
   white-space: nowrap;
-}
-.crumb:hover {
-  color: var(--c-accent);
 }
 .slash {
   color: var(--c-text-disabled);
@@ -195,6 +198,29 @@ function iconOf(e: { dir: boolean; name: string }) {
   color: var(--c-text-tertiary);
 }
 
+.empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--s-6) var(--s-4) 0;
+  text-align: center;
+}
+.empty-icon {
+  color: var(--c-text-disabled);
+}
+.empty-title {
+  margin: 8px 0 4px;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+}
+.empty-note {
+  margin: 0;
+  font-size: var(--fs-11);
+  line-height: 1.7;
+  color: var(--c-text-tertiary);
+}
+
 .sftp-foot {
   display: flex;
   align-items: center;
@@ -205,7 +231,6 @@ function iconOf(e: { dir: boolean; name: string }) {
   flex: 0 0 auto;
 }
 
-/* 面板变窄时收起修改时间列，把宽度让给文件名 */
 @container (max-width: 320px) {
   .col-head,
   .row-file {

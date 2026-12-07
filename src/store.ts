@@ -1,18 +1,15 @@
 import { reactive } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 
 export type ConnStatus = "offline" | "connecting" | "online" | "error";
 
 export interface SessionMeta {
   id: string;
   name: string;
+  group: string;
   host: string;
   port: number;
   user: string;
-}
-
-export interface SessionGroup {
-  name: string;
-  sessions: SessionMeta[];
 }
 
 export interface TransferTask {
@@ -23,7 +20,7 @@ export interface TransferTask {
   size: number;
   transferred: number;
   speed: number;
-  status: "running" | "done" | "failed" | "paused";
+  status: "queued" | "running" | "paused" | "failed" | "done";
 }
 
 export interface RemoteEntry {
@@ -35,74 +32,90 @@ export interface RemoteEntry {
 }
 
 export const store = reactive({
-  groups: [
-    {
-      name: "生产环境",
-      sessions: [
-        { id: "web-server-01", name: "web-server-01", host: "10.0.0.11", port: 22, user: "root" },
-        { id: "web-server-02", name: "web-server-02", host: "10.0.0.12", port: 22, user: "root" },
-        { id: "db-master", name: "db-master", host: "10.0.0.21", port: 22, user: "admin" },
-        { id: "cache-01", name: "cache-01", host: "10.0.0.31", port: 22, user: "root" },
-      ],
-    },
-    {
-      name: "测试环境",
-      sessions: [
-        { id: "test-web-01", name: "test-web-01", host: "10.1.0.11", port: 22, user: "dev" },
-        { id: "test-db-01", name: "test-db-01", host: "10.1.0.21", port: 22, user: "dev" },
-      ],
-    },
-  ] as SessionGroup[],
+  /** 全部来自本地 sessions.json，无内置数据 */
+  sessions: [] as SessionMeta[],
+  sessionsLoaded: false,
 
-  tabs: [
-    { id: "web-server-01", name: "web-server-01", status: "online" as ConnStatus },
-    { id: "db-master", name: "db-master", status: "offline" as ConnStatus },
-  ],
-
-  activeId: "web-server-01",
-  activeTab: "web-server-01",
+  tabs: [] as { id: string; name: string; status: ConnStatus }[],
+  activeId: "",
+  activeTab: "",
 
   conn: {
     status: "offline" as ConnStatus,
-    sessionId: "" as string,
-    latency: 0,
+    sessionId: "",
+    latency: null as number | null,
     encoding: "UTF-8",
     term: "xterm-256color",
-    message: "",
+    banner: "",
   },
 
+  /** SFTP 通道尚未接入，这里永远反映真实状态 */
   sftp: {
-    localPath: "D:/projects/coreLink",
-    remotePath: "/var/www/html",
-    entries: [
-      { name: "www", dir: true, size: 0, mtime: "2026-12-01 10:12", perm: "drwxr-xr-x" },
-      { name: "logs", dir: true, size: 0, mtime: "2026-12-06 22:31", perm: "drwxr-xr-x" },
-      { name: "index.html", dir: false, size: 2412, mtime: "2026-12-05 09:18", perm: "-rw-r--r--" },
-      { name: "app.js", dir: false, size: 128734, mtime: "2026-12-05 09:18", perm: "-rw-r--r--" },
-      { name: "style.css", dir: false, size: 18240, mtime: "2026-12-04 17:02", perm: "-rw-r--r--" },
-      { name: "nginx.conf", dir: false, size: 3120, mtime: "2026-11-28 11:45", perm: "-rw-r--r--" },
-      { name: "README.md", dir: false, size: 1180, mtime: "2026-11-20 08:30", perm: "-rw-r--r--" },
-    ] as RemoteEntry[],
+    connected: false,
+    remotePath: "",
+    entries: [] as RemoteEntry[],
   },
 
-  transfers: [
-    { id: "t1", name: "app.tar.gz", dir: "down", target: "/var/tmp", size: 268435456, transferred: 118000000, speed: 1887437, status: "running" },
-    { id: "t2", name: "nginx.conf", dir: "up", target: "/etc/nginx", size: 3120, transferred: 1248, speed: 65536, status: "running" },
-    { id: "t3", name: "backup-1206.zip", dir: "down", target: "/var/backups", size: 1048576, transferred: 1048576, speed: 0, status: "done" },
-  ] as TransferTask[],
+  /** 真实传输队列，初始为空 */
+  transfers: [] as TransferTask[],
+
+  ui: {
+    newSessionOpen: false,
+    editing: null as SessionMeta | null,
+  },
 });
 
-export function selectSession(id: string) {
-  store.activeId = id;
-  store.activeTab = id;
+// ---------------------------------------------------------------- sessions
+
+export async function loadSessions() {
+  try {
+    store.sessions = await invoke<SessionMeta[]>("sessions_list");
+  } catch {
+    store.sessions = [];
+  } finally {
+    store.sessionsLoaded = true;
+  }
 }
 
-export function openTab(s: SessionMeta) {
+export async function upsertSession(meta: SessionMeta) {
+  store.sessions = await invoke<SessionMeta[]>("session_upsert", { meta });
+  store.ui.newSessionOpen = false;
+  store.ui.editing = null;
+}
+
+export async function deleteSession(id: string) {
+  store.sessions = await invoke<SessionMeta[]>("session_delete", { id });
+  const i = store.tabs.findIndex((t) => t.id === id);
+  if (i >= 0) store.tabs.splice(i, 1);
+  if (store.activeId === id) {
+    store.activeId = "";
+    store.activeTab = "";
+  }
+}
+
+export function groupsOf(sessions: SessionMeta[]) {
+  const map = new Map<string, SessionMeta[]>();
+  for (const s of sessions) {
+    const key = s.group || "未分组";
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(s);
+  }
+  return [...map.entries()].map(([name, list]) => ({ name, sessions: list }));
+}
+
+// ---------------------------------------------------------------- tabs
+
+export function openSession(s: SessionMeta) {
   if (!store.tabs.find((t) => t.id === s.id)) {
     store.tabs.push({ id: s.id, name: s.name, status: "offline" });
   }
   store.activeTab = s.id;
   store.activeId = s.id;
+}
+
+export function selectTab(id: string) {
+  store.activeTab = id;
+  store.activeId = id;
 }
 
 export function closeTab(id: string) {
@@ -111,8 +124,11 @@ export function closeTab(id: string) {
   store.tabs.splice(i, 1);
   if (store.activeTab === id) {
     store.activeTab = store.tabs[Math.max(0, i - 1)]?.id ?? "";
+    store.activeId = store.activeTab;
   }
 }
+
+// ---------------------------------------------------------------- format
 
 export function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`;

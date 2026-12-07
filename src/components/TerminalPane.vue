@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, computed, nextTick } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { Plug } from "lucide-vue-next";
 import "@xterm/xterm/css/xterm.css";
 import { store, type SessionMeta } from "../store";
 
 const hostRef = ref<HTMLDivElement>();
-const form = ref({ host: "", port: 22, user: "root", password: "" });
+const form = ref({ host: "", port: 22, user: "", password: "" });
 const busy = ref(false);
 const errMsg = ref("");
 
@@ -36,22 +37,27 @@ let unlistenExit: UnlistenFn | null = null;
 // 有状态增量解码：跨包截断的多字节 UTF-8 字符不会乱码
 let decoder = new TextDecoder("utf-8", { fatal: false });
 
-const activeMeta = computed<SessionMeta | undefined>(() => {
-  for (const g of store.groups) {
-    const hit = g.sessions.find((s) => s.id === store.activeId);
-    if (hit) return hit;
-  }
-  return undefined;
-});
+const activeMeta = computed<SessionMeta | undefined>(() =>
+  store.sessions.find((s) => s.id === store.activeId)
+);
 
-function syncForm() {
-  const m = activeMeta.value;
-  if (m) {
-    form.value.host = m.host;
-    form.value.port = m.port;
-    form.value.user = m.user;
+watch(
+  () => store.activeId,
+  () => {
+    const m = activeMeta.value;
+    if (m) {
+      form.value.host = m.host;
+      form.value.port = m.port;
+      form.value.user = m.user;
+    } else {
+      form.value.host = "";
+      form.value.user = "";
+      form.value.port = 22;
+    }
+    form.value.password = "";
+    errMsg.value = "";
   }
-}
+);
 
 function b64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -118,6 +124,10 @@ function initTerm() {
 
 async function connect(acceptFingerprint?: string) {
   if (busy.value) return;
+  if (!form.value.host.trim()) {
+    errMsg.value = "请先选择或新建会话";
+    return;
+  }
   busy.value = true;
   errMsg.value = "";
   try {
@@ -133,7 +143,7 @@ async function connect(acceptFingerprint?: string) {
     sessionId = res.session_id;
     store.conn.status = "online";
     store.conn.sessionId = sessionId;
-    store.conn.message = `${res.banner} · ${res.fingerprint.slice(0, 20)}…`;
+    store.conn.banner = res.banner;
     const tab = store.tabs.find((t) => t.id === store.activeTab);
     if (tab) tab.status = "online";
 
@@ -148,6 +158,7 @@ async function connect(acceptFingerprint?: string) {
       if (e.payload.id !== sessionId) return;
       sessionId = "";
       store.conn.status = "offline";
+      store.conn.sessionId = "";
       term?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
     });
 
@@ -199,12 +210,11 @@ function disconnect() {
   invoke("ssh_disconnect", { id: sessionId }).catch(() => {});
   sessionId = "";
   store.conn.status = "offline";
+  store.conn.sessionId = "";
 }
 
 onMounted(() => {
   initTerm();
-  syncForm();
-  term?.writeln("\x1b[90mcoreLink · 终端就绪，填写上方信息后连接\x1b[0m");
 });
 
 onBeforeUnmount(() => {
@@ -217,7 +227,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="panel work">
     <div class="panel-toolbar">
-      <span class="panel-title">终端 · {{ activeMeta?.name ?? "未选择" }}</span>
+      <span class="panel-title">终端 · {{ activeMeta?.name ?? "未选择会话" }}</span>
       <span class="sep"></span>
       <button class="btn-ghost btn-tiny" :disabled="!sessionId" @click="disconnect">断开</button>
       <span class="grow"></span>
@@ -230,14 +240,29 @@ onBeforeUnmount(() => {
       <input v-model="form.host" class="f f-host" placeholder="主机地址" spellcheck="false" />
       <span class="colon">:</span>
       <input v-model.number="form.port" class="f f-port tabular" placeholder="22" spellcheck="false" />
-      <input v-model="form.password" type="password" class="f f-pwd" placeholder="密码" />
-      <button class="btn-primary btn-tiny" :disabled="busy" @click="connect">
+      <input
+        v-model="form.password"
+        type="password"
+        class="f f-pwd"
+        placeholder="密码"
+        @keyup.enter="connect()"
+      />
+      <button class="btn-primary btn-tiny" :disabled="busy" @click="connect()">
         {{ busy ? "连接中…" : "连接" }}
       </button>
       <span v-if="errMsg" class="err ellipsis">{{ errMsg }}</span>
     </div>
 
     <div ref="hostRef" class="term-host"></div>
+
+    <!-- 空状态：没有任何会话 -->
+    <div v-if="!activeMeta && !sessionId" class="empty-mask">
+      <div class="empty-card">
+        <Plug :size="20" :stroke-width="1.5" class="empty-icon" />
+        <p class="empty-title">还没有选择会话</p>
+        <p class="empty-note">在左侧新建或选择一个会话，然后输入密码连接。</p>
+      </div>
+    </div>
 
     <!-- 首次连接：TOFU 确认 -->
     <div v-if="pendingKey" class="hk-mask">
@@ -410,6 +435,34 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 4px 0 0 8px;
   overflow: hidden;
+}
+
+/* ---------------- 空状态 ---------------- */
+.empty-mask {
+  position: absolute;
+  inset: 0;
+  top: 40px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 20px;
+  pointer-events: none;
+}
+.empty-card {
+  text-align: center;
+  color: var(--c-text-tertiary);
+}
+.empty-icon {
+  color: var(--c-text-disabled);
+}
+.empty-title {
+  margin: 8px 0 4px;
+  font-size: var(--fs-13);
+  color: var(--c-text-secondary);
+}
+.empty-note {
+  margin: 0;
+  font-size: var(--fs-11);
 }
 
 /* ---------------- 主机密钥确认层 ---------------- */

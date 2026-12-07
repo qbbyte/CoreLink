@@ -1,24 +1,38 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import { Plus, ChevronDown, Link } from "lucide-vue-next";
-import { store, selectSession, openTab } from "../store";
+import { Plus, ChevronDown, Link, Pencil, Trash2 } from "lucide-vue-next";
+import { store, groupsOf, openSession, deleteSession } from "../store";
 
 const q = ref("");
 
-const filtered = computed(() =>
-  store.groups
-    .map((g) => ({
-      name: g.name,
-      sessions: g.sessions.filter(
-        (s) => !q.value || s.name.includes(q.value) || s.host.includes(q.value)
-      ),
-    }))
-    .filter((g) => g.sessions.length > 0)
-);
+const groups = computed(() => {
+  const kw = q.value.trim().toLowerCase();
+  const list = kw
+    ? store.sessions.filter(
+        (s) =>
+          s.name.toLowerCase().includes(kw) ||
+          s.host.toLowerCase().includes(kw) ||
+          s.user.toLowerCase().includes(kw)
+      )
+    : store.sessions;
+  return groupsOf(list);
+});
 
-function pick(id: string, name: string, host: string, port: number, user: string) {
-  selectSession(id);
-  openTab({ id, name, host, port, user });
+function createNew() {
+  store.ui.editing = null;
+  store.ui.newSessionOpen = true;
+}
+
+function edit(id: string) {
+  const s = store.sessions.find((x) => x.id === id);
+  if (!s) return;
+  store.ui.editing = { ...s };
+  store.ui.newSessionOpen = true;
+}
+
+async function remove(id: string, name: string) {
+  if (!confirm(`删除会话「${name}」？该操作不可撤销。`)) return;
+  await deleteSession(id);
 }
 </script>
 
@@ -26,35 +40,51 @@ function pick(id: string, name: string, host: string, port: number, user: string
   <aside class="panel sidebar">
     <div class="panel-toolbar">
       <input v-model="q" class="search" placeholder="搜索会话 / 主机" spellcheck="false" />
-      <button class="icon-btn" title="新建会话">
+      <button class="icon-btn" title="新建会话" @click="createNew">
         <Plus :size="13" :stroke-width="1.5" />
       </button>
     </div>
 
     <div class="scroll-y list">
-      <div v-for="g in filtered" :key="g.name" class="group">
-        <div class="group-head">
-          <ChevronDown class="caret" :size="10" :stroke-width="1.5" />
-          <span>{{ g.name }}</span>
-          <span class="count">{{ g.sessions.length }}</span>
+      <template v-if="groups.length">
+        <div v-for="g in groups" :key="g.name" class="group">
+          <div class="group-head">
+            <ChevronDown class="caret" :size="10" :stroke-width="1.5" />
+            <span>{{ g.name }}</span>
+            <span class="count">{{ g.sessions.length }}</span>
+          </div>
+          <div
+            v-for="s in g.sessions"
+            :key="s.id"
+            class="row-tree"
+            :class="{ 'row-tree-active': s.id === store.activeId }"
+            @click="openSession(s)"
+          >
+            <span class="dot" :class="s.id === store.activeId ? 'dot-online' : 'dot-offline'"></span>
+            <span class="ellipsis name">{{ s.name }}</span>
+            <span class="host tabular">{{ s.user }}@{{ s.host }}</span>
+            <span class="row-actions">
+              <button class="mini" title="编辑" @click.stop="edit(s.id)">
+                <Pencil :size="11" :stroke-width="1.5" />
+              </button>
+              <button class="mini" title="删除" @click.stop="remove(s.id, s.name)">
+                <Trash2 :size="11" :stroke-width="1.5" />
+              </button>
+            </span>
+          </div>
         </div>
-        <div
-          v-for="s in g.sessions"
-          :key="s.id"
-          class="row-tree"
-          :class="{ 'row-tree-active': s.id === store.activeId }"
-          @click="pick(s.id, s.name, s.host, s.port, s.user)"
-        >
-          <span class="dot" :class="s.id === store.activeId ? 'dot-online' : 'dot-offline'"></span>
-          <span class="ellipsis name">{{ s.name }}</span>
-          <span class="host tabular">{{ s.user }}@{{ s.host }}</span>
-        </div>
+      </template>
+
+      <div v-else class="empty">
+        <template v-if="!store.sessionsLoaded">正在读取会话…</template>
+        <template v-else-if="q">没有匹配的会话</template>
+        <template v-else>还没有任何会话，先新建一个</template>
       </div>
 
-      <div class="empty-hint">
-        <button class="quick-connect">
+      <div class="hint-row">
+        <button class="quick-connect" @click="createNew">
           <Link :size="12" :stroke-width="1.5" />
-          快速连接
+          新建会话
         </button>
       </div>
     </div>
@@ -160,12 +190,48 @@ function pick(id: string, name: string, host: string, port: number, user: string
   min-width: 0;
 }
 .host {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.empty-hint {
+.row-actions {
+  display: none;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.row-tree:hover .row-actions {
+  display: flex;
+}
+.row-tree:hover .host {
+  display: none;
+}
+.mini {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.mini:hover {
+  background: var(--c-bg-sunken);
+  color: var(--c-text-primary);
+}
+
+.empty {
+  padding: var(--s-6) var(--s-3) var(--s-2);
+  text-align: center;
+  font-size: var(--fs-12);
+  color: var(--c-text-tertiary);
+  line-height: 1.6;
+}
+
+.hint-row {
   padding: var(--s-2) var(--s-3);
 }
 .quick-connect {
@@ -185,11 +251,10 @@ function pick(id: string, name: string, host: string, port: number, user: string
   color: var(--c-accent);
   background: var(--c-accent-soft);
 }
-/* 侧栏变窄时隐藏主机列，优先保证会话名完整 */
+
 @container (max-width: 220px) {
   .host {
     display: none;
   }
 }
 </style>
-
