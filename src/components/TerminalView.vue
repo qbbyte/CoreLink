@@ -85,24 +85,33 @@ function b64ToBytes(b64: string): Uint8Array {
 function initTerm() {
   if (!hostRef.value) return;
   term = new Terminal({
-    fontFamily: '"JetBrains Mono","Maple Mono","Cascadia Code",ui-monospace,monospace',
-    fontSize: 13,
-    lineHeight: 1.4,
-    letterSpacing: 0,
+    // Windows 自带 Cascadia Mono，优于回退到 Consolas；JetBrains Mono 装了就优先用
+    fontFamily:
+      '"JetBrains Mono","Cascadia Mono","Maple Mono",Consolas,ui-monospace,monospace',
+    fontSize: 13.5,
+    fontWeight: "400",
+    fontWeightBold: "600",
+    lineHeight: 1.5,
+    letterSpacing: 0.2,
     cursorBlink: true,
-    cursorStyle: "bar",
+    // 浅色背景下 1px 竖线光标几乎看不见，改成实心块
+    cursorStyle: "block",
+    cursorInactiveStyle: "outline",
     scrollback: 10000,
     allowProposedApi: true,
+    // 自动把过淡的 ANSI 色提亮到可读，避免灰字糊在白底上
+    minimumContrastRatio: 4.5,
+    drawBoldTextInBrightColors: true,
     theme: {
-      background: "#fcfdff",
-      foreground: "#24292f",
+      background: "#fbfcfe",
+      foreground: "#1f2933",
       cursor: "#2f6bff",
-      cursorAccent: "#fcfdff",
-      selectionBackground: "#d6e4ff",
+      cursorAccent: "#ffffff",
+      selectionBackground: "#cfe1ff",
       black: "#24292f",
       red: "#cf222e",
       green: "#1a7f37",
-      yellow: "#9a6700",
+      yellow: "#8a5d00",
       blue: "#2f6bff",
       magenta: "#8250df",
       cyan: "#0b7285",
@@ -501,8 +510,26 @@ onBeforeUnmount(() => {
 .term-host {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 4px 0 0 8px;
+  padding: 8px 0 6px 12px;
   overflow: hidden;
+  background: #fbfcfe;
+}
+/* 细滚动条，别把终端挤出一块白边 */
+.term-host :deep(.xterm-viewport)::-webkit-scrollbar {
+  width: 10px;
+}
+.term-host :deep(.xterm-viewport)::-webkit-scrollbar-thumb {
+  background: rgba(107, 122, 143, 0.28);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 6px;
+}
+.term-host :deep(.xterm-viewport)::-webkit-scrollbar-thumb:hover {
+  background: rgba(107, 122, 143, 0.45);
+  background-clip: content-box;
+}
+.term-host :deep(.xterm-viewport)::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 /* ---------------- 空状态 ---------------- */
