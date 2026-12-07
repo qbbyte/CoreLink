@@ -97,8 +97,18 @@ export const store = reactive({
     termFont: readTermFont(),
     /** 连接成功后自动执行的命令（只影响当前会话） */
     loginScript: readLoginScript(),
+    /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
+    termInsert: "",
+    /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */
+    termInsertTick: 0,
   },
 });
+
+/** 把一段文本交给活动终端，粘贴到当前命令后面（不自动回车） */
+export function insertToTerminal(text: string) {
+  store.ui.termInsert = text;
+  store.ui.termInsertTick++;
+}
 
 export type TermTheme = "dark" | "light";
 

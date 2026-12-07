@@ -259,6 +259,23 @@ watch(
   { deep: true }
 );
 
+// SFTP 右键「插入路径到终端」：只有活动标签消费，消费完清空避免重复粘贴
+watch(
+  () => store.ui.termInsertTick,
+  () => {
+    const text = store.ui.termInsert;
+    if (!text || !props.active) return;
+    if (!sessionId) {
+      errMsg.value = "终端尚未连接，无法插入路径";
+      store.ui.termInsert = "";
+      return;
+    }
+    term?.paste(text);
+    term?.focus();
+    store.ui.termInsert = "";
+  }
+);
+
 function initTerm() {
   if (!hostRef.value) return;
   term = new Terminal({

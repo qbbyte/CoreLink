@@ -3,6 +3,7 @@ import { computed, ref, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   ArrowUpToLine,
   ArrowDownToLine,
@@ -18,6 +19,9 @@ import {
   FolderOpen,
   LoaderCircle,
   CornerLeftUp,
+  SquareTerminal,
+  Copy,
+  Download,
 } from "lucide-vue-next";
 import {
   store,
@@ -31,6 +35,7 @@ import {
   pickAndUpload,
   pickAndDownload,
   uploadPaths,
+  insertToTerminal,
   resolveUpload,
   type RemoteEntry,
 } from "../store";
@@ -226,6 +231,50 @@ async function doUpload() {
   await pickAndUpload();
 }
 
+/* ---------------- 右键菜单 ---------------- */
+
+const ctx = ref<null | { x: number; y: number; entry: RemoteEntry }>(null);
+
+function openCtx(ev: MouseEvent, e: RemoteEntry) {
+  ev.preventDefault();
+  // 右键先选中，菜单里的重命名/删除才有的放矢
+  selectRow(e);
+  const w = 196;
+  const h = 5 * 28 + 14;
+  ctx.value = {
+    x: Math.min(ev.clientX, window.innerWidth - w - 8),
+    y: Math.min(ev.clientY, window.innerHeight - h - 8),
+    entry: e,
+  };
+}
+
+/** POSIX 单引号转义：远端路径里的空格、$、括号不会被 shell 解释 */
+function quotePath(p: string) {
+  return `'${p.replace(/'/g, `'\\''`)}'`;
+}
+
+async function ctxAction(a: "insert" | "copy" | "download" | "rename" | "delete") {
+  const it = ctx.value;
+  ctx.value = null;
+  if (!it) return;
+  const e = it.entry;
+  if (a === "insert") {
+    insertToTerminal(quotePath(e.path) + " ");
+  } else if (a === "copy") {
+    try {
+      await writeText(e.path);
+    } catch {
+      store.sftp.error = "写入剪贴板失败";
+    }
+  } else if (a === "download") {
+    await doDownload();
+  } else if (a === "rename") {
+    startRename();
+  } else if (a === "delete") {
+    await doDelete();
+  }
+}
+
 /** 统一 14px / 1.5px 线宽，仅颜色按类型区分 */
 function iconOf(e: { dir: boolean; name: string }) {
   if (e.dir) return { icon: Folder, color: "var(--c-accent)" };
@@ -314,6 +363,7 @@ function iconOf(e: { dir: boolean; name: string }) {
           :class="{ 'row-on': store.sftp.selected[0] === e.path }"
           @click="selectRow(e)"
           @dblclick="openDir(e)"
+          @contextmenu="openCtx($event, e)"
         >
           <span class="c-name namecell">
             <component
@@ -365,6 +415,39 @@ function iconOf(e: { dir: boolean; name: string }) {
         {{ connected ? "重新连接一次即可自动打开文件面板。" : "连接会话后自动打开，显示远端目录并支持上传下载。" }}
       </p>
     </div>
+
+    <!-- 文件右键：插入路径到终端是主入口，避免手敲长路径 -->
+    <Teleport to="body">
+      <div v-if="ctx" class="ctx-mask" @mousedown.self="ctx = null" @contextmenu.prevent>
+        <div class="ctx" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }">
+          <button
+            class="ctx-i"
+            :disabled="!connected"
+            :title="connected ? '粘贴到当前命令后面，不自动回车' : '终端尚未连接'"
+            @click="ctxAction('insert')"
+          >
+            <SquareTerminal :size="12" :stroke-width="1.5" />
+            <span>插入路径到终端</span>
+          </button>
+          <button class="ctx-i" @click="ctxAction('copy')">
+            <Copy :size="12" :stroke-width="1.5" />
+            <span>复制路径</span>
+          </button>
+          <button class="ctx-i" :disabled="!ready || ctx.entry.dir" @click="ctxAction('download')">
+            <Download :size="12" :stroke-width="1.5" />
+            <span>下载</span>
+          </button>
+          <button class="ctx-i" :disabled="!ready" @click="ctxAction('rename')">
+            <PencilLine :size="12" :stroke-width="1.5" />
+            <span>重命名</span>
+          </button>
+          <button class="ctx-i danger" :disabled="!ready" @click="ctxAction('delete')">
+            <Trash2 :size="12" :stroke-width="1.5" />
+            <span>删除</span>
+          </button>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- 拖拽悬停提示：只在真正落在面板上时出现 -->
     <div v-if="dropHot" class="drop-hot">
@@ -450,6 +533,48 @@ function iconOf(e: { dir: boolean; name: string }) {
   border-left: 1px solid var(--c-border-subtle);
   container-type: inline-size;
   position: relative;
+}
+
+/* ---------------- 右键菜单 ---------------- */
+.ctx-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+}
+.ctx {
+  position: fixed;
+  width: 196px;
+  padding: 4px;
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-border),
+    0 8px 24px rgba(28, 42, 66, 0.16);
+}
+.ctx-i {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  text-align: left;
+}
+.ctx-i:hover:not(:disabled) {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.ctx-i:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ctx-i.danger:hover:not(:disabled) {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
 }
 
 /* ---------------- 拖拽上传 ---------------- */
