@@ -1,5 +1,7 @@
 import { reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 
 export type ConnStatus = "offline" | "connecting" | "online" | "error";
 
@@ -20,14 +22,18 @@ export interface TransferTask {
   size: number;
   transferred: number;
   speed: number;
-  status: "queued" | "running" | "paused" | "failed" | "done";
+  status: "running" | "failed" | "done";
+  error?: string;
 }
 
 export interface RemoteEntry {
   name: string;
+  path: string;
   dir: boolean;
+  link: boolean;
   size: number;
-  mtime: string;
+  /** unix 秒，0 表示服务端未提供 */
+  mtime: number;
   perm: string;
 }
 
@@ -49,11 +55,14 @@ export const store = reactive({
     banner: "",
   },
 
-  /** SFTP 通道尚未接入，这里永远反映真实状态 */
+  /** SFTP：只在连接成功后可用，状态全部来自 Rust 侧真实结果 */
   sftp: {
-    connected: false,
+    status: "idle" as "idle" | "loading" | "ready" | "error",
     remotePath: "",
     entries: [] as RemoteEntry[],
+    selected: [] as string[],
+    error: "",
+    loading: false,
   },
 
   /** 真实传输队列，初始为空 */
@@ -128,6 +137,182 @@ export function closeTab(id: string) {
   }
 }
 
+// ---------------------------------------------------------------- sftp
+
+interface SftpStatus {
+  ready: boolean;
+  cwd: string;
+  error: string | null;
+}
+
+export function resetSftp(status: "idle" | "error" = "idle", error = "") {
+  store.sftp.status = status;
+  store.sftp.error = error;
+  store.sftp.remotePath = "";
+  store.sftp.entries = [];
+  store.sftp.selected = [];
+}
+
+/** 连接建立后调用：确认通道可用并把远端主目录读出来 */
+export async function syncSftp() {
+  const id = store.conn.sessionId;
+  if (!id) {
+    resetSftp();
+    return;
+  }
+  store.sftp.status = "loading";
+  store.sftp.error = "";
+  try {
+    const st = await invoke<SftpStatus>("sftp_status", { id });
+    if (!st.ready) {
+      resetSftp("error", st.error ?? "SFTP 通道不可用");
+      return;
+    }
+    store.sftp.status = "ready";
+    await listDir(st.cwd);
+  } catch (e: any) {
+    resetSftp("error", typeof e === "string" ? e : (e?.message ?? "SFTP 初始化失败"));
+  }
+}
+
+export async function listDir(path: string) {
+  const id = store.conn.sessionId;
+  if (!id) return;
+  store.sftp.loading = true;
+  try {
+    const entries = await invoke<RemoteEntry[]>("sftp_list", { id, path });
+    store.sftp.entries = entries;
+    store.sftp.remotePath = path;
+    store.sftp.selected = [];
+    store.sftp.status = "ready";
+  } catch (e: any) {
+    store.sftp.error = typeof e === "string" ? e : (e?.message ?? "读取目录失败");
+  } finally {
+    store.sftp.loading = false;
+  }
+}
+
+export function refreshDir() {
+  if (store.sftp.remotePath) return listDir(store.sftp.remotePath);
+}
+
+function joinRemote(dir: string, name: string) {
+  const d = dir.replace(/\/+$/, "");
+  return d ? `${d}/${name}` : `/${name}`;
+}
+
+export async function makeDir(name: string) {
+  const id = store.conn.sessionId;
+  if (!id || !name.trim()) return;
+  await invoke("sftp_mkdir", { id, path: joinRemote(store.sftp.remotePath, name.trim()) });
+  await refreshDir();
+}
+
+export async function renameEntry(from: string, to: string) {
+  const id = store.conn.sessionId;
+  if (!id || !to.trim()) return;
+  const parent = from.slice(0, from.lastIndexOf("/"));
+  await invoke("sftp_rename", { id, from, to: joinRemote(parent, to.trim()) });
+  await refreshDir();
+}
+
+export async function removeEntry(e: RemoteEntry) {
+  const id = store.conn.sessionId;
+  if (!id) return;
+  await invoke("sftp_remove", { id, path: e.path, dir: e.dir });
+  await refreshDir();
+}
+
+export async function pickAndUpload() {
+  const id = store.conn.sessionId;
+  if (!id) return;
+  const picked = await open({ multiple: true, title: "选择要上传的文件" });
+  if (!picked) return;
+  const paths = Array.isArray(picked) ? picked : [picked];
+  if (!paths.length) return;
+  await invoke("sftp_upload", {
+    id,
+    localPaths: paths,
+    remoteDir: store.sftp.remotePath,
+  });
+}
+
+export async function pickAndDownload(entries: RemoteEntry[]) {
+  const id = store.conn.sessionId;
+  if (!id || !entries.length) return;
+  const dir = await open({ directory: true, title: "选择下载到的本地目录" });
+  if (!dir) return;
+  await invoke("sftp_download", {
+    id,
+    remotePaths: entries.map((e) => e.path),
+    localDir: String(dir),
+  });
+}
+
+export function cancelTransfer(tid: string) {
+  invoke("transfer_cancel", { tid }).catch(() => {});
+}
+
+export function clearFinished() {
+  store.transfers = store.transfers.filter((t) => t.status === "running");
+}
+
+interface ProgressEvent {
+  tid: string;
+  name: string;
+  dir: "up" | "down";
+  target: string;
+  size: number;
+  transferred: number;
+  status: "running" | "done" | "failed";
+  error: string | null;
+}
+
+const speedTrack = new Map<string, { t: number; bytes: number; speed: number }>();
+
+export async function initTransferEvents() {
+  try {
+    await listen<ProgressEvent>("sftp:progress", (e) => {
+    const p = e.payload;
+    const now = performance.now();
+    const prev = speedTrack.get(p.tid);
+    let speed = prev?.speed ?? 0;
+    if (prev) {
+      const dt = (now - prev.t) / 1000;
+      if (dt >= 0.2) {
+        speed = Math.max(0, Math.round((p.transferred - prev.bytes) / dt));
+        speedTrack.set(p.tid, { t: now, bytes: p.transferred, speed });
+      }
+    } else {
+      speedTrack.set(p.tid, { t: now, bytes: p.transferred, speed: 0 });
+    }
+
+    const task: TransferTask = {
+      id: p.tid,
+      name: p.name,
+      dir: p.dir,
+      target: p.target,
+      size: p.size,
+      transferred: p.transferred,
+      speed: p.status === "running" ? speed : 0,
+      status: p.status,
+      error: p.error ?? undefined,
+    };
+
+    const i = store.transfers.findIndex((t) => t.id === p.tid);
+    if (i >= 0) store.transfers[i] = task;
+    else store.transfers.unshift(task);
+
+    if (p.status !== "running") {
+      speedTrack.delete(p.tid);
+      if (p.status === "done") refreshDir();
+    }
+  });
+  } catch {
+    // 纯浏览器预览下没有 Tauri 事件系统，忽略
+  }
+}
+
 // ---------------------------------------------------------------- format
 
 export function fmtSize(n: number): string {
@@ -139,4 +324,12 @@ export function fmtSize(n: number): string {
 
 export function fmtSpeed(n: number): string {
   return `${fmtSize(n)}/s`;
+}
+
+/** unix 秒 → MM-DD HH:mm；0 表示未知 */
+export function fmtTime(secs: number): string {
+  if (!secs) return "—";
+  const d = new Date(secs * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }

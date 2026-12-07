@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, nextTick } from "vue";
 import {
   ArrowUpToLine,
+  ArrowDownToLine,
   FolderPlus,
+  PencilLine,
+  Trash2,
   RefreshCw,
   Folder,
   FileImage,
@@ -10,20 +13,134 @@ import {
   FileArchive,
   File,
   FolderOpen,
+  LoaderCircle,
+  CornerLeftUp,
 } from "lucide-vue-next";
-import { store, fmtSize } from "../store";
+import {
+  store,
+  fmtSize,
+  fmtTime,
+  listDir,
+  refreshDir,
+  makeDir,
+  renameEntry,
+  removeEntry,
+  pickAndUpload,
+  pickAndDownload,
+  type RemoteEntry,
+} from "../store";
 
-const connected = computed(() => store.sftp.connected);
+const connected = computed(() => store.conn.status === "online");
+const ready = computed(() => store.sftp.status === "ready");
 
 const crumbs = computed(() => {
   const p = store.sftp.remotePath;
   if (!p) return [];
   const parts = p.split("/").filter(Boolean);
-  return [{ label: "/", path: "/" }, ...parts.map((s, i) => ({
-    label: s,
-    path: "/" + parts.slice(0, i + 1).join("/"),
-  }))];
+  return [
+    { label: "/", path: "/" },
+    ...parts.map((s, i) => ({
+      label: s,
+      path: "/" + parts.slice(0, i + 1).join("/"),
+    })),
+  ];
 });
+
+const selectedEntry = computed<RemoteEntry | null>(() => {
+  const p = store.sftp.selected[0];
+  if (!p) return null;
+  return store.sftp.entries.find((e) => e.path === p) ?? null;
+});
+
+/** 内联输入：新建文件夹 / 重命名共用一行 */
+const editing = ref<null | { mode: "mkdir" | "rename"; value: string; base?: RemoteEntry }>(null);
+const editInput = ref<HTMLInputElement>();
+const busy = ref(false);
+
+function startMkdir() {
+  editing.value = { mode: "mkdir", value: "" };
+  nextTick(() => editInput.value?.focus());
+}
+
+function startRename() {
+  const e = selectedEntry.value;
+  if (!e) return;
+  editing.value = { mode: "rename", value: e.name, base: e };
+  nextTick(() => {
+    editInput.value?.focus();
+    editInput.value?.select();
+  });
+}
+
+function cancelEdit() {
+  editing.value = null;
+}
+
+async function commitEdit() {
+  const ed = editing.value;
+  if (!ed) return;
+  const name = ed.value.trim();
+  if (!name) return;
+  const dup = store.sftp.entries.some(
+    (e) => e.name === name && e.path !== ed.base?.path
+  );
+  if (dup) {
+    store.sftp.error = `已存在同名项目：${name}`;
+    return;
+  }
+  busy.value = true;
+  try {
+    if (ed.mode === "mkdir") await makeDir(name);
+    else if (ed.base) await renameEntry(ed.base.path, name);
+    editing.value = null;
+  } catch (e: any) {
+    store.sftp.error = typeof e === "string" ? e : (e?.message ?? "操作失败");
+  } finally {
+    busy.value = false;
+  }
+}
+
+function selectRow(e: RemoteEntry) {
+  store.sftp.selected = [e.path];
+}
+
+function openDir(e: RemoteEntry) {
+  if (e.dir) listDir(e.path);
+}
+
+async function up() {
+  const p = store.sftp.remotePath;
+  if (!p || p === "/") return;
+  const parent = p.slice(0, p.lastIndexOf("/")) || "/";
+  await listDir(parent);
+}
+
+async function doDelete() {
+  const e = selectedEntry.value;
+  if (!e) return;
+  busy.value = true;
+  try {
+    await removeEntry(e);
+  } catch (err: any) {
+    store.sftp.error = typeof err === "string" ? err : (err?.message ?? "删除失败");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function doDownload() {
+  const e = selectedEntry.value;
+  if (!e) return;
+  if (e.dir) {
+    store.sftp.error = "暂不支持下载目录，请进入目录逐个选择文件";
+    return;
+  }
+  await pickAndDownload([e]);
+}
+
+async function doUpload() {
+  await pickAndUpload();
+}
 
 /** 统一 14px / 1.5px 线宽，仅颜色按类型区分 */
 function iconOf(e: { dir: boolean; name: string }) {
@@ -42,25 +159,61 @@ function iconOf(e: { dir: boolean; name: string }) {
   <aside class="panel sftp">
     <div class="panel-toolbar">
       <span class="panel-title">SFTP</span>
-      <span class="dot" :class="connected ? 'dot-online' : 'dot-offline'"></span>
+      <span class="dot" :class="ready ? 'dot-online' : 'dot-offline'"></span>
       <span class="grow"></span>
-      <button class="icon-btn" title="上传（SFTP 未接入）" disabled>
+      <button class="icon-btn" title="上传文件" :disabled="!ready" @click="doUpload">
         <ArrowUpToLine :size="13" :stroke-width="1.5" />
       </button>
-      <button class="icon-btn" title="新建文件夹（SFTP 未接入）" disabled>
+      <button class="icon-btn" title="下载所选" :disabled="!ready || !selectedEntry" @click="doDownload">
+        <ArrowDownToLine :size="13" :stroke-width="1.5" />
+      </button>
+      <button class="icon-btn" title="新建文件夹" :disabled="!ready" @click="startMkdir">
         <FolderPlus :size="13" :stroke-width="1.5" />
       </button>
-      <button class="icon-btn" title="刷新（SFTP 未接入）" disabled>
+      <button class="icon-btn" title="重命名" :disabled="!ready || !selectedEntry" @click="startRename">
+        <PencilLine :size="13" :stroke-width="1.5" />
+      </button>
+      <button class="icon-btn" title="删除" :disabled="!ready || !selectedEntry" @click="doDelete">
+        <Trash2 :size="13" :stroke-width="1.5" />
+      </button>
+      <button class="icon-btn" title="刷新" :disabled="!ready" @click="refreshDir">
         <RefreshCw :size="13" :stroke-width="1.5" />
       </button>
     </div>
 
-    <template v-if="connected && crumbs.length">
+    <template v-if="ready">
       <div class="crumbs">
-        <template v-for="(c, i) in crumbs" :key="c.path">
-          <span v-if="i > 0" class="slash">/</span>
-          <button class="crumb">{{ c.label }}</button>
-        </template>
+        <button
+          class="crumb"
+          :disabled="!store.sftp.remotePath || store.sftp.remotePath === '/'"
+          title="上一级"
+          @click="up"
+        >
+          <CornerLeftUp :size="12" :stroke-width="1.5" />
+        </button>
+        <span class="vsep"></span>
+        <div class="crumb-path">
+          <template v-for="(c, i) in crumbs" :key="c.path">
+            <span v-if="i > 0" class="slash">/</span>
+            <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="editing" class="edit-row">
+        <span class="edit-label">{{ editing.mode === "mkdir" ? "新文件夹" : "重命名" }}</span>
+        <input
+          ref="editInput"
+          v-model="editing.value"
+          class="edit-input"
+          spellcheck="false"
+          @keyup.enter="commitEdit"
+          @keyup.esc="cancelEdit"
+        />
+        <button class="mini-btn primary" :disabled="busy || !editing.value.trim()" @click="commitEdit">
+          确定
+        </button>
+        <button class="mini-btn" @click="cancelEdit">取消</button>
       </div>
 
       <div class="col-head">
@@ -70,7 +223,14 @@ function iconOf(e: { dir: boolean; name: string }) {
       </div>
 
       <div class="scroll-y rows">
-        <div v-for="e in store.sftp.entries" :key="e.name" class="row-file">
+        <div
+          v-for="e in store.sftp.entries"
+          :key="e.path"
+          class="row-file"
+          :class="{ 'row-on': store.sftp.selected[0] === e.path }"
+          @click="selectRow(e)"
+          @dblclick="openDir(e)"
+        >
           <span class="c-name namecell">
             <component
               :is="iconOf(e).icon"
@@ -82,9 +242,19 @@ function iconOf(e: { dir: boolean; name: string }) {
             <span class="ellipsis">{{ e.name }}</span>
           </span>
           <span class="c-size tabular dim">{{ e.dir ? "—" : fmtSize(e.size) }}</span>
-          <span class="c-mtime tabular dim">{{ e.mtime }}</span>
+          <span class="c-mtime tabular dim">{{ fmtTime(e.mtime) }}</span>
         </div>
-        <div v-if="!store.sftp.entries.length" class="empty">空目录</div>
+
+        <div v-if="store.sftp.loading" class="hint">
+          <LoaderCircle :size="13" :stroke-width="1.5" class="spin" />
+          <span>读取中…</span>
+        </div>
+        <div v-else-if="!store.sftp.entries.length" class="hint">空目录</div>
+
+        <div v-if="store.sftp.error" class="err-row">
+          <span class="ellipsis">{{ store.sftp.error }}</span>
+          <button class="mini-btn" @click="store.sftp.error = ''">知道了</button>
+        </div>
       </div>
 
       <div class="sftp-foot">
@@ -92,11 +262,23 @@ function iconOf(e: { dir: boolean; name: string }) {
       </div>
     </template>
 
+    <div v-else-if="store.sftp.status === 'loading'" class="empty-state">
+      <LoaderCircle :size="18" :stroke-width="1.5" class="empty-icon spin" />
+      <p class="empty-title">正在打开 SFTP 通道</p>
+      <p class="empty-note">与终端复用同一条 SSH 连接，不需要二次认证。</p>
+    </div>
+
+    <div v-else-if="store.sftp.status === 'error'" class="empty-state">
+      <FolderOpen :size="18" :stroke-width="1.5" class="empty-icon" />
+      <p class="empty-title">SFTP 不可用</p>
+      <p class="empty-note">{{ store.sftp.error }}</p>
+    </div>
+
     <div v-else class="empty-state">
       <FolderOpen :size="18" :stroke-width="1.5" class="empty-icon" />
-      <p class="empty-title">SFTP 通道尚未接入</p>
+      <p class="empty-title">{{ connected ? "SFTP 通道未就绪" : "SFTP 通道尚未接入" }}</p>
       <p class="empty-note">
-        接入后会与当前终端共享同一条 SSH 连接，<br />这里显示远端目录并支持拖拽传输。
+        {{ connected ? "重新连接一次即可自动打开文件面板。" : "连接会话后自动打开，显示远端目录并支持上传下载。" }}
       </p>
     </div>
   </aside>
@@ -128,21 +310,91 @@ function iconOf(e: { dir: boolean; name: string }) {
 .crumbs {
   display: flex;
   align-items: center;
+  gap: 4px;
   height: 26px;
   padding: 0 var(--pad-panel-x);
   border-bottom: 1px solid var(--c-border-subtle);
   overflow: hidden;
   flex: 0 0 auto;
 }
+.vsep {
+  width: 1px;
+  height: 12px;
+  background: var(--c-border-subtle);
+  flex: 0 0 auto;
+}
+.crumb-path {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
 .crumb {
+  display: inline-flex;
+  align-items: center;
   font-size: var(--fs-12);
   color: var(--c-text-secondary);
   white-space: nowrap;
+  min-width: 0;
+}
+.crumb:hover:not(:disabled) {
+  color: var(--c-accent);
+}
+.crumb:disabled {
+  opacity: 0.35;
 }
 .slash {
   color: var(--c-text-disabled);
   margin: 0 2px;
   font-size: var(--fs-12);
+  flex: 0 0 auto;
+}
+
+.edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  flex: 0 0 auto;
+}
+.edit-label {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  flex: 0 0 auto;
+}
+.edit-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--c-accent);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font-size: var(--fs-12);
+  outline: none;
+}
+.mini-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+  flex: 0 0 auto;
+}
+.mini-btn:hover:not(:disabled) {
+  background: var(--c-bg-hover);
+}
+.mini-btn.primary {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+.mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .col-head {
@@ -171,9 +423,14 @@ function iconOf(e: { dir: boolean; name: string }) {
   align-items: center;
   height: var(--h-row-file);
   padding: 0 var(--pad-row-x);
+  cursor: default;
+  user-select: none;
 }
 .row-file:hover {
   background: var(--c-bg-hover);
+}
+.row-on {
+  background: var(--c-bg-active);
 }
 .namecell {
   display: flex;
@@ -191,11 +448,30 @@ function iconOf(e: { dir: boolean; name: string }) {
   color: var(--c-text-tertiary);
 }
 
-.empty {
-  padding: var(--s-6) var(--s-3);
-  text-align: center;
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--s-3);
   font-size: var(--fs-12);
   color: var(--c-text-tertiary);
+}
+.err-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px var(--pad-row-x);
+  font-size: var(--fs-11);
+  color: var(--c-danger);
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state {

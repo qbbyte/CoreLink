@@ -22,6 +22,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 russh = { version = "0.54", default-features = false, features = ["ring", "rsa"] }
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
+russh-sftp = "4.0.0"
+tauri-plugin-dialog = "2.0.0-rc.8"
 
 [profile.release]
 codegen-units = 1

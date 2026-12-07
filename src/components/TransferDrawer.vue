@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import { ArrowUp, ArrowDown, Pause, Play, X, Inbox } from "lucide-vue-next";
-import { store, fmtSize, fmtSpeed } from "../store";
+import { ArrowUp, ArrowDown, X, Inbox } from "lucide-vue-next";
+import { store, fmtSize, fmtSpeed, cancelTransfer, clearFinished } from "../store";
 
 const filter = ref<"all" | "running" | "done">("all");
 
@@ -26,13 +26,13 @@ function labelOf(s: string) {
       return "完成";
     case "failed":
       return "失败";
-    case "paused":
-      return "已暂停";
-    case "queued":
-      return "排队中";
     default:
       return "";
   }
+}
+
+function cancelAll() {
+  store.transfers.filter((t) => t.status === "running").forEach((t) => cancelTransfer(t.id));
 }
 </script>
 
@@ -47,8 +47,8 @@ function labelOf(s: string) {
         <button class="seg" :class="{ 'seg-on': filter === 'done' }" @click="filter = 'done'">已完成</button>
       </div>
       <span class="grow"></span>
-      <button class="link" :disabled="!store.transfers.length">全部暂停</button>
-      <button class="link" :disabled="!store.transfers.length">清空已完成</button>
+      <button class="link" :disabled="!runningCount" @click="cancelAll">全部取消</button>
+      <button class="link" :disabled="!store.transfers.length" @click="clearFinished">清空已完成</button>
     </div>
 
     <div class="scroll-y rows">
@@ -61,18 +61,19 @@ function labelOf(s: string) {
           <span class="tpath ellipsis tabular">{{ t.target }}</span>
           <span class="tstate">
             <span v-if="t.status === 'done'" class="tag tag-success">完成</span>
-            <span v-else-if="t.status === 'failed'" class="tag tag-danger">失败</span>
-            <span v-else-if="t.status === 'paused'" class="tag tag-warning">已暂停</span>
+            <span v-else-if="t.status === 'failed'" class="tag tag-danger" :title="t.error">失败</span>
             <span v-else class="tsize tabular">{{ fmtSize(t.transferred) }} / {{ fmtSize(t.size) }}</span>
           </span>
           <span class="tspeed tabular">
             {{ t.status === "running" ? fmtSpeed(t.speed) : labelOf(t.status) }}
           </span>
           <span class="tact">
-            <button class="mini" :title="t.status === 'running' ? '暂停' : '开始'">
-              <component :is="t.status === 'running' ? Pause : Play" :size="11" :stroke-width="1.5" />
-            </button>
-            <button class="mini" title="取消">
+            <button
+              v-if="t.status === 'running'"
+              class="mini"
+              title="取消"
+              @click="cancelTransfer(t.id)"
+            >
               <X :size="11" :stroke-width="1.5" />
             </button>
           </span>

@@ -5,6 +5,7 @@ use ssh::SshState;
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(SshState::default())
         .invoke_handler(tauri::generate_handler![
             ssh::ssh_connect,
@@ -13,6 +14,14 @@ pub fn run() {
             ssh::ssh_disconnect,
             ssh::known_hosts_path,
             ssh::forget_host,
+            ssh::sftp::sftp_status,
+            ssh::sftp::sftp_list,
+            ssh::sftp::sftp_mkdir,
+            ssh::sftp::sftp_rename,
+            ssh::sftp::sftp_remove,
+            ssh::sftp::sftp_upload,
+            ssh::sftp::sftp_download,
+            ssh::sftp::transfer_cancel,
             sessions::sessions_list,
             sessions::session_upsert,
             sessions::session_delete,

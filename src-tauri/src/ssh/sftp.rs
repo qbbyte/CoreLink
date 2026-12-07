@@ -1,0 +1,497 @@
+//! SFTP 子系统：与终端复用同一条 SSH 连接（同一次认证、同一个 transport），
+//! 只是在这条连接上再开一个 subsystem 通道。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use russh::client::Handle;
+use russh_sftp::client::SftpSession;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::ClientHandler;
+use super::SshState;
+
+const CHUNK: usize = 64 * 1024;
+/// 进度事件最小间隔，避免大文件把 IPC 打满
+const TICK: Duration = Duration::from_millis(120);
+
+/// 每个会话的 SFTP 通道状态，连接时即确定
+#[derive(Clone)]
+pub enum Slot {
+    Ready { session: Arc<SftpSession>, cwd: String },
+    Failed { message: String },
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpStatus {
+    ready: bool,
+    cwd: String,
+    error: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteEntry {
+    name: String,
+    path: String,
+    dir: bool,
+    link: bool,
+    size: u64,
+    /// unix 秒；0 表示服务端没有返回修改时间
+    mtime: u64,
+    /// rwxr-xr-x 形式的权限串
+    perm: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    tid: String,
+    name: String,
+    dir: String,
+    target: String,
+    size: u64,
+    transferred: u64,
+    status: String,
+    error: Option<String>,
+}
+
+struct Transfer {
+    cancel: Arc<AtomicBool>,
+}
+
+fn transfers() -> &'static Mutex<HashMap<String, Transfer>> {
+    static T: OnceLock<Mutex<HashMap<String, Transfer>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn perm_string(mode: Option<u32>, is_dir: bool) -> String {
+    let Some(m) = mode else {
+        return if is_dir { "drwxr-xr-x" } else { "-rw-r--r--" }.to_string();
+    };
+    let bits = m & 0o777;
+    let mut s = String::with_capacity(10);
+    s.push(if is_dir { 'd' } else { '-' });
+    for (i, ch) in [('r', 0o400), ('w', 0o200), ('x', 0o100)].iter().enumerate() {
+        let _ = i;
+        s.push(if bits & ch.1 != 0 { ch.0 } else { '-' });
+    }
+    for ch in [('r', 0o40), ('w', 0o20), ('x', 0o10)] {
+        s.push(if bits & ch.1 != 0 { ch.0 } else { '-' });
+    }
+    for ch in [('r', 0o4), ('w', 0o2), ('x', 0o1)] {
+        s.push(if bits & ch.1 != 0 { ch.0 } else { '-' });
+    }
+    s
+}
+
+fn join_remote(dir: &str, name: &str) -> String {
+    let d = dir.trim_end_matches('/');
+    if d.is_empty() {
+        format!("/{name}")
+    } else {
+        format!("{d}/{name}")
+    }
+}
+
+fn base_name(p: &str) -> String {
+    p.rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(p)
+        .to_string()
+}
+
+async fn session_of(state: &SshState, id: &str) -> Result<Arc<SftpSession>, String> {
+    match state.slot_of(id) {
+        Some(Slot::Ready { session, .. }) => Ok(session),
+        Some(Slot::Failed { message }) => Err(message),
+        None => Err("SFTP 通道未打开".to_string()),
+    }
+}
+
+// ---------------------------------------------------------------- 通道
+
+/// 连接建立时调用：在同一条 SSH 连接上打开 sftp subsystem 通道。
+pub(crate) async fn open(handle: &Handle<ClientHandler>) -> Result<(SftpSession, String), String> {
+    let chan = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| format!("打开 SFTP 通道失败：{e}"))?;
+
+    chan.request_subsystem(true, "sftp")
+        .await
+        .map_err(|e| format!("申请 sftp 子系统失败（服务器可能未启用 SFTP）：{e}"))?;
+
+    let sftp = SftpSession::new(chan.into_stream())
+        .await
+        .map_err(|e| format!("SFTP 握手失败：{e}"))?;
+
+    let cwd = sftp
+        .canonicalize(".")
+        .await
+        .map_err(|e| format!("获取远端主目录失败：{e}"))?
+        .to_string();
+
+    Ok((sftp, cwd))
+}
+
+#[tauri::command]
+pub fn sftp_status(state: State<'_, SshState>, id: String) -> SftpStatus {
+    match state.slot_of(&id) {
+        Some(Slot::Ready { cwd, .. }) => SftpStatus {
+            ready: true,
+            cwd,
+            error: None,
+        },
+        Some(Slot::Failed { message }) => SftpStatus {
+            ready: false,
+            cwd: String::new(),
+            error: Some(message),
+        },
+        None => SftpStatus {
+            ready: false,
+            cwd: String::new(),
+            error: Some("会话未连接".into()),
+        },
+    }
+}
+
+#[tauri::command]
+pub async fn sftp_list(
+    state: State<'_, SshState>,
+    id: String,
+    path: String,
+) -> Result<Vec<RemoteEntry>, String> {
+    let sftp = session_of(&state, &id).await?;
+    let target = if path.trim().is_empty() { ".".to_string() } else { path };
+
+    let rd = sftp
+        .read_dir(target.clone())
+        .await
+        .map_err(|e| format!("读取目录失败：{e}"))?;
+
+    let mut out: Vec<RemoteEntry> = rd
+        .filter_map(|e| {
+            let name = e.file_name().to_string();
+            if name == "." || name == ".." {
+                return None;
+            }
+            let meta = e.metadata();
+            let ft = meta.file_type();
+            let dir = ft.is_dir();
+            Some(RemoteEntry {
+                path: join_remote(&target, &name),
+                name,
+                dir,
+                link: ft.is_symlink(),
+                size: meta.size.unwrap_or(0),
+                mtime: meta.mtime.map(|m| m as u64).unwrap_or(0),
+                perm: perm_string(meta.permissions, dir),
+            })
+        })
+        .collect();
+
+    // 目录优先，再按名称不区分大小写
+    out.sort_by(|a, b| {
+        b.dir
+            .cmp(&a.dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn sftp_mkdir(state: State<'_, SshState>, id: String, path: String) -> Result<(), String> {
+    let sftp = session_of(&state, &id).await?;
+    sftp.create_dir(path)
+        .await
+        .map_err(|e| format!("新建目录失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn sftp_rename(
+    state: State<'_, SshState>,
+    id: String,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    let sftp = session_of(&state, &id).await?;
+    sftp.rename(from, to)
+        .await
+        .map_err(|e| format!("重命名失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn sftp_remove(
+    state: State<'_, SshState>,
+    id: String,
+    path: String,
+    dir: bool,
+) -> Result<(), String> {
+    let sftp = session_of(&state, &id).await?;
+    if dir {
+        sftp.remove_dir(path)
+            .await
+            .map_err(|e| format!("删除目录失败（非空目录不会递归删除）：{e}"))
+    } else {
+        sftp.remove_file(path)
+            .await
+            .map_err(|e| format!("删除文件失败：{e}"))
+    }
+}
+
+// ---------------------------------------------------------------- 传输
+
+fn emit(app: &AppHandle, p: Progress) {
+    let _ = app.emit("sftp:progress", p);
+}
+
+fn register(tid: &str) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut m) = transfers().lock() {
+        m.insert(tid.to_string(), Transfer { cancel: flag.clone() });
+    }
+    flag
+}
+
+fn finish(tid: &str) {
+    if let Ok(mut m) = transfers().lock() {
+        m.remove(tid);
+    }
+}
+
+#[tauri::command]
+pub fn transfer_cancel(tid: String) -> Result<(), String> {
+    if let Ok(m) = transfers().lock() {
+        if let Some(t) = m.get(&tid) {
+            t.cancel.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+    }
+    Err("任务不存在".into())
+}
+
+/// 上传本地文件到远端目录（同一批串行，单个任务一个进度条）。
+#[tauri::command]
+pub async fn sftp_upload(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    id: String,
+    local_paths: Vec<String>,
+    remote_dir: String,
+) -> Result<Vec<String>, String> {
+    let sftp = session_of(&state, &id).await?;
+    let mut tids = Vec::new();
+
+    for local in local_paths {
+        let tid = uuid::Uuid::new_v4().to_string();
+        let cancel = register(&tid);
+        tids.push(tid.clone());
+
+        let sftp = sftp.clone();
+        let app = app.clone();
+        let remote_dir = remote_dir.clone();
+        let name = base_name(&local);
+
+        tauri::async_runtime::spawn(async move {
+            let path = PathBuf::from(&local);
+            let total = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
+            let remote = join_remote(&remote_dir, &name);
+
+            let base = Progress {
+                tid: tid.clone(),
+                name: name.clone(),
+                dir: "up".into(),
+                target: remote.clone(),
+                size: total,
+                transferred: 0,
+                status: "running".into(),
+                error: None,
+            };
+            emit(&app, base.clone());
+
+            let result: Result<(), String> = async {
+                let mut src = tokio::fs::File::open(&path)
+                    .await
+                    .map_err(|e| format!("打开本地文件失败：{e}"))?;
+                let mut dst = sftp
+                    .create(remote.as_str())
+                    .await
+                    .map_err(|e| format!("创建远端文件失败：{e}"))?;
+
+                let mut buf = vec![0u8; CHUNK];
+                let mut done: u64 = 0;
+                let mut last = Instant::now();
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("已取消".into());
+                    }
+                    let n = src
+                        .read(&mut buf)
+                        .await
+                        .map_err(|e| format!("读取本地文件失败：{e}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    dst.write_all(&buf[..n])
+                        .await
+                        .map_err(|e| format!("写入远端失败：{e}"))?;
+                    done += n as u64;
+                    if last.elapsed() >= TICK {
+                        last = Instant::now();
+                        emit(
+                            &app,
+                            Progress {
+                                transferred: done,
+                                ..base.clone()
+                            },
+                        );
+                    }
+                }
+                dst.shutdown()
+                    .await
+                    .map_err(|e| format!("关闭远端文件失败：{e}"))?;
+                Ok(())
+            }
+            .await;
+
+            match result {
+                Ok(()) => emit(
+                    &app,
+                    Progress {
+                        transferred: total,
+                        status: "done".into(),
+                        ..base
+                    },
+                ),
+                Err(e) => emit(
+                    &app,
+                    Progress {
+                        status: "failed".into(),
+                        error: Some(e),
+                        ..base
+                    },
+                ),
+            }
+            finish(&tid);
+        });
+    }
+
+    Ok(tids)
+}
+
+/// 下载远端文件到本地目录。
+#[tauri::command]
+pub async fn sftp_download(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    id: String,
+    remote_paths: Vec<String>,
+    local_dir: String,
+) -> Result<Vec<String>, String> {
+    let sftp = session_of(&state, &id).await?;
+    let mut tids = Vec::new();
+
+    for remote in remote_paths {
+        let tid = uuid::Uuid::new_v4().to_string();
+        let cancel = register(&tid);
+        tids.push(tid.clone());
+
+        let sftp = sftp.clone();
+        let app = app.clone();
+        let local_dir = local_dir.clone();
+        let name = base_name(&remote);
+
+        tauri::async_runtime::spawn(async move {
+            let target = PathBuf::from(&local_dir).join(&name);
+
+            let size = match sftp.metadata(remote.as_str()).await {
+                Ok(m) => m.size.unwrap_or(0),
+                Err(_) => 0,
+            };
+
+            let base = Progress {
+                tid: tid.clone(),
+                name: name.clone(),
+                dir: "down".into(),
+                target: target.display().to_string(),
+                size,
+                transferred: 0,
+                status: "running".into(),
+                error: None,
+            };
+            emit(&app, base.clone());
+
+            let result: Result<(), String> = async {
+                let mut src = sftp
+                    .open(remote.as_str())
+                    .await
+                    .map_err(|e| format!("打开远端文件失败：{e}"))?;
+                let mut dst = tokio::fs::File::create(&target)
+                    .await
+                    .map_err(|e| format!("创建本地文件失败：{e}"))?;
+
+                let mut buf = vec![0u8; CHUNK];
+                let mut done: u64 = 0;
+                let mut last = Instant::now();
+                loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("已取消".into());
+                    }
+                    let n = src
+                        .read(&mut buf)
+                        .await
+                        .map_err(|e| format!("读取远端失败：{e}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    dst.write_all(&buf[..n])
+                        .await
+                        .map_err(|e| format!("写入本地失败：{e}"))?;
+                    done += n as u64;
+                    if last.elapsed() >= TICK {
+                        last = Instant::now();
+                        emit(
+                            &app,
+                            Progress {
+                                transferred: done,
+                                ..base.clone()
+                            },
+                        );
+                    }
+                }
+                dst.flush().await.ok();
+                Ok(())
+            }
+            .await;
+
+            match result {
+                Ok(()) => emit(
+                    &app,
+                    Progress {
+                        transferred: size,
+                        status: "done".into(),
+                        ..base
+                    },
+                ),
+                Err(e) => emit(
+                    &app,
+                    Progress {
+                        status: "failed".into(),
+                        error: Some(e),
+                        ..base
+                    },
+                ),
+            }
+            finish(&tid);
+        });
+    }
+
+    Ok(tids)
+}

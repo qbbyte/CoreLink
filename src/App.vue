@@ -8,9 +8,12 @@ import SftpPane from "./components/SftpPane.vue";
 import TransferDrawer from "./components/TransferDrawer.vue";
 import StatusBar from "./components/StatusBar.vue";
 import NewSessionDialog from "./components/NewSessionDialog.vue";
-import { loadSessions } from "./store";
+import { loadSessions, initTransferEvents } from "./store";
 
-onMounted(loadSessions);
+onMounted(() => {
+  loadSessions();
+  initTransferEvents();
+});
 </script>
 
 <template>

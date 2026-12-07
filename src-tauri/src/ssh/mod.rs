@@ -1,4 +1,5 @@
 mod known_hosts;
+pub mod sftp;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -156,14 +157,22 @@ enum Cmd {
 }
 
 pub struct SshState {
-    sessions: Mutex<HashMap<String, mpsc::Sender<Cmd>>>,
+    /// 一条 SSH 连接上挂多个通道：pty-shell 给终端、sftp subsystem 给文件面板
+    sessions: Mutex<HashMap<String, SessionEntry>>,
+    /// 已打开的 SFTP 通道（或失败原因），key 与会话 id 一致
+    sftp: Mutex<HashMap<String, sftp::Slot>>,
     known_path: PathBuf,
+}
+
+struct SessionEntry {
+    tx: mpsc::Sender<Cmd>,
 }
 
 impl Default for SshState {
     fn default() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            sftp: Mutex::new(HashMap::new()),
             known_path: known_hosts::default_path(),
         }
     }
@@ -171,7 +180,23 @@ impl Default for SshState {
 
 impl SshState {
     fn sender(&self, id: &str) -> Option<mpsc::Sender<Cmd>> {
-        self.sessions.lock().ok()?.get(id).cloned()
+        self.sessions.lock().ok()?.get(id).map(|e| e.tx.clone())
+    }
+
+    pub(crate) fn slot_of(&self, id: &str) -> Option<sftp::Slot> {
+        self.sftp.lock().ok()?.get(id).cloned()
+    }
+
+    pub(crate) fn set_slot(&self, id: &str, slot: sftp::Slot) {
+        if let Ok(mut map) = self.sftp.lock() {
+            map.insert(id.to_string(), slot);
+        }
+    }
+
+    pub(crate) fn drop_sftp(&self, id: &str) {
+        if let Ok(mut map) = self.sftp.lock() {
+            map.remove(id);
+        }
     }
 }
 
@@ -264,6 +289,16 @@ pub async fn ssh_connect(
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, mut rx) = mpsc::channel::<Cmd>(64);
 
+    // 同一条连接上再开一个 sftp subsystem 通道；失败不阻断终端使用
+    let slot = match sftp::open(&handle).await {
+        Ok((session, cwd)) => sftp::Slot::Ready {
+            session: Arc::new(session),
+            cwd,
+        },
+        Err(e) => sftp::Slot::Failed { message: e },
+    };
+    state.set_slot(&id, slot);
+
     let app_handle = app.clone();
     let task_id = id.clone();
 
@@ -306,7 +341,7 @@ pub async fn ssh_connect(
         .sessions
         .lock()
         .map_err(|_| ConnectError::other("会话表锁定失败"))?
-        .insert(id.clone(), tx);
+        .insert(id.clone(), SessionEntry { tx });
 
     Ok(ConnectResult {
         session_id: id,
@@ -345,14 +380,16 @@ pub async fn pty_resize(
 
 #[tauri::command]
 pub async fn ssh_disconnect(state: State<'_, SshState>, id: String) -> Result<(), String> {
-    let tx = state
+    let entry = state
         .sessions
         .lock()
         .map_err(|_| "会话表锁定失败".to_string())?
         .remove(&id);
 
-    if let Some(tx) = tx {
-        let _ = tx.send(Cmd::Close).await;
+    state.drop_sftp(&id);
+
+    if let Some(entry) = entry {
+        let _ = entry.tx.send(Cmd::Close).await;
     }
     Ok(())
 }

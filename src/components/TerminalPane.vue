@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Plug } from "lucide-vue-next";
 import "@xterm/xterm/css/xterm.css";
-import { store, type SessionMeta } from "../store";
+import { store, syncSftp, resetSftp, type SessionMeta } from "../store";
 
 const hostRef = ref<HTMLDivElement>();
 const form = ref({ host: "", port: 22, user: "", password: "" });
@@ -159,12 +159,15 @@ async function connect(acceptFingerprint?: string) {
       sessionId = "";
       store.conn.status = "offline";
       store.conn.sessionId = "";
+      resetSftp();
       term?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
     });
 
     await nextTick();
     fit?.fit();
     term?.focus();
+    // 同一条连接上的 sftp 通道已在 Rust 侧打开，这里同步目录
+    syncSftp();
   } catch (e: any) {
     store.conn.status = "error";
     const err = e as { kind?: string; message?: string } & Record<string, any>;
@@ -211,6 +214,7 @@ function disconnect() {
   sessionId = "";
   store.conn.status = "offline";
   store.conn.sessionId = "";
+  resetSftp();
 }
 
 onMounted(() => {
