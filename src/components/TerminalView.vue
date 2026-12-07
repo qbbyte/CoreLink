@@ -509,11 +509,11 @@ onBeforeUnmount(() => {
 .empty-mask {
   position: absolute;
   inset: 0;
-  top: 40px;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  padding-top: 20px;
+  padding: 0 var(--s-4);
+  transform: translateY(6%);
   pointer-events: none;
 }
 .empty-card {
