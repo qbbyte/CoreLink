@@ -1,0 +1,155 @@
+/**
+ * coreLink 设计令牌 · 仅浅色主题
+ * ------------------------------------------------------------
+ * 约束：
+ * 1. 全站只有一个强调色（accent / 蓝）。
+ * 2. 层级靠明度差，不靠阴影；阴影只给真正浮起的层。
+ * 3. 文字用冷调深灰，不用纯黑、不用中性灰。
+ * 4. 语义色必须成对（前景 + soft 底）。
+ * 5. 深色主题延后至 v2，届时新增 [data-theme="dark"] 覆盖块即可。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* ---------- 背景层 ---------- */
+  --c-bg-base: #eef2f8;
+  --c-bg-subtle: #f5f8fc;
+  --c-bg-surface: #ffffff;
+  --c-bg-elevated: #ffffff;
+  --c-bg-hover: #f0f4fa;
+  --c-bg-active: #eaf0ff;
+  --c-bg-sunken: #e9eff7;
+
+  /* ---------- 描边 ---------- */
+  --c-border-subtle: #e3e8f0;
+  --c-border-strong: #d3dbe7;
+  --c-border-focus: #2f6bff;
+
+  /* ---------- 文字 ---------- */
+  --c-text-primary: #1c2430;
+  --c-text-secondary: #6b7a8f;
+  --c-text-tertiary: #8e9aab;
+  --c-text-disabled: #a6b1c2;
+  --c-text-inverse: #ffffff;
+
+  /* ---------- 强调色（唯一） ---------- */
+  --c-accent: #2f6bff;
+  --c-accent-hover: #1f5bef;
+  --c-accent-active: #1a4fd6;
+  --c-accent-soft: #eaf0ff;
+  --c-accent-soft-hover: #dde8ff;
+
+  /* ---------- 语义色 ---------- */
+  --c-success: #1a7f37;
+  --c-success-soft: #e6f4ea;
+  --c-warning: #9a6700;
+  --c-warning-soft: #fff6e0;
+  --c-danger: #cf222e;
+  --c-danger-soft: #fdeced;
+  --c-danger-hover: #b81b26;
+
+  /* ---------- 液态玻璃 ---------- */
+  --glass-bg: rgba(255, 255, 255, 0.62);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(28, 36, 48, 0.08);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --glass-blur: blur(24px) saturate(140%);
+  --glass-blur-strong: blur(40px) saturate(140%);
+  --glass-shadow: 0 8px 32px rgba(28, 42, 66, 0.12);
+  --glass-shadow-sm: 0 2px 8px rgba(28, 42, 66, 0.08);
+  /* 边缘折射：上亮下暗 */
+  --glass-edge: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(28, 36, 48, 0.06) 42%,
+    rgba(28, 36, 48, 0.11) 100%
+  );
+
+  /* ---------- 背景底纹 ---------- */
+  --bg-gradient: radial-gradient(
+      120% 90% at 12% 0%,
+      #f6f9fd 0%,
+      rgba(246, 249, 253, 0) 55%
+    ),
+    radial-gradient(90% 80% at 88% 100%, #e4ebf7 0%, rgba(228, 235, 247, 0) 60%),
+    #eef2f8;
+  --bg-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+
+  /* ---------- 内边距（统一，禁止随手写数值） ---------- */
+  --pad-panel-toolbar-y: 6px;
+  --pad-panel-x: 12px;
+  --pad-row-x: 12px;
+  --pad-dialog-y: 16px;
+  --pad-dialog-x: 20px;
+
+  /* ---------- 固定列宽（跨面板纵向对齐） ---------- */
+  --col-size: 80px;
+  --col-progress: 96px;
+  --col-mtime: 132px;
+  --col-perm: 72px;
+  --col-name-min: 160px;
+
+  /* ---------- 圆角 ---------- */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+
+  /* ---------- 间距（4px 基数） ---------- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-6: 24px;
+  --s-8: 32px;
+
+  /* ---------- 字号 ---------- */
+  --f-ui: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", "Maple Mono", "Cascadia Code", ui-monospace,
+    monospace;
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-15: 15px;
+  --fs-18: 18px;
+
+  /* ---------- 动效 ---------- */
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 160ms;
+
+  /* ---------- 布局断点 ---------- */
+  --w-activitybar: 48px;
+  --w-sidebar: 260px;
+  --w-sftp: 380px;
+  --h-titlebar: 36px;
+  --h-tab: 36px;
+  --h-row-tree: 28px;
+  --h-row-file: 26px;
+  --h-drawer: 200px;
+  --h-statusbar: 24px;
+
+  /* ---------- 终端（浅色） ---------- */
+  --term-bg: #fcfdff;
+  --term-fg: #24292f;
+  --term-cursor: #2f6bff;
+  --term-selection: #d6e4ff;
+  --term-black: #24292f;
+  --term-red: #cf222e;
+  --term-green: #1a7f37;
+  --term-yellow: #9a6700;
+  --term-blue: #2f6bff;
+  --term-magenta: #8250df;
+  --term-cyan: #0b7285;
+  --term-white: #6b7a8f;
+  --term-bright-black: #57606a;
+  --term-bright-red: #a40e26;
+  --term-bright-green: #116329;
+  --term-bright-yellow: #7d4e00;
+  --term-bright-blue: #1f5bef;
+  --term-bright-magenta: #6639ba;
+  --term-bright-cyan: #0a5f6e;
+  --term-bright-white: #8e9aab;
+}

@@ -1,0 +1,108 @@
+/**
+ * coreLink 液态玻璃工具类 · 仅浅色主题
+ * ------------------------------------------------------------
+ * 使用纪律：
+ * - .glass         → L2 结构层（侧栏、标题栏、抽屉、状态栏）
+ * - .glass-raised  → L3 浮层（弹窗、命令面板、菜单）
+ * - 终端、文件列表行等 L1 内容区禁止使用任何 glass 类
+ * - 同屏最多 3 块玻璃
+ */
+
+/* ---------- L2 结构层 ---------- */
+.glass {
+  position: relative;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-radius: var(--r-md);
+  box-shadow: var(--glass-highlight), 0 0 0 1px var(--glass-border);
+  isolation: isolate;
+}
+
+/* ---------- L3 浮层 ---------- */
+.glass-raised {
+  position: relative;
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--glass-highlight), 0 0 0 1px var(--glass-border),
+    var(--glass-shadow);
+  isolation: isolate;
+}
+
+/* ---------- 边缘折射：1px 上亮下暗的渐变描边 ---------- */
+.glass-edge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-edge);
+  -webkit-mask: linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* ---------- 标题栏 / 工具栏形态：只保留底边与上高光 ---------- */
+.glass-bar {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight), 0 1px 0 var(--glass-border);
+}
+
+/* ---------- 贴边侧栏：只保留外侧描边 ---------- */
+.glass-pane-left {
+  border-right: 1px solid var(--glass-border);
+}
+.glass-pane-right {
+  border-left: 1px solid var(--glass-border);
+}
+
+/* ---------- 应用背景（玻璃要有可透之物） ---------- */
+.app-backdrop {
+  background: var(--bg-gradient);
+}
+.app-backdrop::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: var(--bg-noise);
+  opacity: 0.6;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ---------- 降级：低帧率 / 关闭模糊 ---------- */
+[data-glass="off"] .glass,
+[data-glass="off"] .glass-raised,
+[data-glass="off"] .glass-bar {
+  background: #ffffff;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ---------- 滚动容器内禁用实时模糊（性能） ---------- */
+.scroll-area .glass,
+.scroll-area .glass-bar {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(255, 255, 255, 0.94);
+}
+
+/* ---------- 拖拽投放态：虚线内描边，不铺色块 ---------- */
+.drop-target {
+  outline: 1px dashed var(--c-accent);
+  outline-offset: -3px;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

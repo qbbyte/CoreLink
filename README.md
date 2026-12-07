@@ -1,0 +1,51 @@
+# coreLink
+
+一体化 SSH 终端 + SFTP 文件管理桌面客户端。Tauri 2 + Rust(russh) + Vue 3 + xterm.js。
+
+## 快速开始
+
+```bash
+npm install
+npm run tauri:dev     # 开发（自动拉起 vite + tauri 窗口）
+npm run tauri:build   # 打包
+```
+
+仅调前端、不起 Rust 时：`npm run dev` 后访问 http://localhost:1420（此时终端无法真正连接，属预期）。
+
+## 目录结构
+
+```
+design-system/          设计令牌（tokens.css / glass.css / unocss 配置）
+src/
+  App.vue               主网格（48 / 260 / 1fr / 380，行 36 / 1fr / 200 / 24）
+  store.ts              会话、SFTP、传输队列的前端状态
+  components/
+    TitleBar.vue        自绘标题栏 + 标签条 + 窗控
+    ActivityBar.vue     左侧 48px 图标栏
+    SessionSidebar.vue  会话树（28px 行高）
+    TerminalPane.vue    xterm + SSH 数据泵 + 连接栏
+    SftpPane.vue       SFTP 面板（26px 行高，固定列宽）
+    TransferDrawer.vue 传输队列（44px 行，2px 进度条）
+    StatusBar.vue      24px 状态栏
+src-tauri/
+  src/lib.rs            应用入口与命令注册
+  src/ssh/mod.rs        russh 连接、认证、PTY 泵送
+```
+
+## 已实现（骨架范围）
+
+- 三区 + 抽屉 + 状态栏的完整布局，严格贴边、1px 分割线、无外边距。
+- 浅色液态玻璃：标题栏、图标栏、状态栏使用 `.glass-bar` / 玻璃底。
+- SSH 连接 → 密码认证 → PTY → shell，输出经 **base64 + 流式 TextDecoder** 送到 xterm，跨包截断的多字节字符不乱码。
+- 终端输入转发、窗口尺寸同步（`pty_resize`）、断开连接。
+- 会话树 / 标签 / 文件列表 / 传输队列的静态数据与交互骨架。
+
+## 尚未接入（对应 PRD）
+
+- SFTP 通道（M2）：`SftpPane` 目前是静态数据，需要在同一 `Handle` 上 `channel_open_session` + `SftpSession::new`。
+- known_hosts / TOFU 校验：当前 `check_server_key` 直接返回 `Ok(true)`，上线前必须替换（F-81）。
+- 私钥与 Agent 认证、跳板机、端口转发、断点续传、命令广播。
+
+## 注意
+
+`check_server_key` 目前放行所有主机密钥，仅供本地开发调试，切勿连生产环境。

@@ -1,0 +1,158 @@
+/* 基础重置 + 布局网格 —— 对齐规则见 PRD 4.9 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--c-bg-base);
+  color: var(--c-text-primary);
+  font-family: var(--f-ui);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  cursor: default;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------------- 主网格：列 48 / 260 / 1fr / 380，行 36 / 1fr / 200 / 24 ---------------- */
+.app-backdrop {
+  height: 100vh;
+  width: 100vw;
+  background: var(--bg-gradient);
+  overflow: hidden;
+}
+
+.grid-shell {
+  display: grid;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  grid-template-columns:
+    var(--w-activitybar) var(--w-sidebar) minmax(0, 1fr)
+    var(--w-sftp);
+  grid-template-rows:
+    var(--h-titlebar) minmax(0, 1fr) var(--h-drawer)
+    var(--h-statusbar);
+  grid-template-areas:
+    "title title title title"
+    "act side work sftp"
+    "act drawer drawer drawer"
+    "status status status status";
+}
+
+.area-title {
+  grid-area: title;
+}
+.area-act {
+  grid-area: act;
+}
+.area-side {
+  grid-area: side;
+}
+.area-work {
+  grid-area: work;
+}
+.area-sftp {
+  grid-area: sftp;
+}
+.area-drawer {
+  grid-area: drawer;
+}
+.area-status {
+  grid-area: status;
+}
+
+/* 面板统一外壳：贴边、无外边距、无圆角外露 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--c-bg-surface);
+}
+
+.panel-toolbar {
+  flex: 0 0 auto;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--pad-panel-toolbar-y) var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+
+.panel-title {
+  font-size: var(--fs-11);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--c-text-tertiary);
+  white-space: nowrap;
+}
+
+.scroll-y {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.grow {
+  flex: 1 1 auto;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 滚动条：细、无轨道底色 */
+.scroll-y::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.scroll-y::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scroll-y::-webkit-scrollbar-thumb {
+  background: var(--c-border-strong);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 6px;
+}
+.scroll-y::-webkit-scrollbar-thumb:hover {
+  background: var(--c-text-tertiary);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+}
