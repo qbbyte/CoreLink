@@ -38,6 +38,8 @@ interface MismatchInfo {
 }
 const pendingKey = ref<PendingKey | null>(null);
 const mismatch = ref<MismatchInfo | null>(null);
+/** 上一次点「信任并连接」带出去的指纹，用于识别"确认了却写不进去"的死循环 */
+const lastTriedFp = ref("");
 
 let term: Terminal | null = null;
 let fit: FitAddon | null = null;
@@ -189,18 +191,23 @@ async function connect(acceptFingerprint?: string) {
     setTabStatus(props.tabId, "error");
     const err = e as { kind?: string; message?: string } & Record<string, any>;
     if (err?.kind === "hostKeyUnknown") {
+      if (lastTriedFp.value && err.fingerprint === lastTriedFp.value) {
+        // 已确认过同一指纹却又回到未知状态，说明 known_hosts 没写成功
+        errMsg.value = "已确认指纹，但 known_hosts 写入失败（检查目录权限后重试）";
+        lastTriedFp.value = "";
+      }
       pendingKey.value = {
         host: err.host,
         port: err.port,
         fingerprint: err.fingerprint,
-        keyType: err.keyType,
+        keyType: err.keyType ?? "未知",
       };
     } else if (err?.kind === "hostKeyMismatch") {
       mismatch.value = {
         host: err.host,
         port: err.port,
         fingerprint: err.fingerprint,
-        storedFingerprint: err.storedFingerprint,
+        storedFingerprint: err.storedFingerprint ?? "未知",
       };
     } else {
       errMsg.value = err?.message ?? String(e);
@@ -213,6 +220,7 @@ async function connect(acceptFingerprint?: string) {
 async function trustAndConnect() {
   const p = pendingKey.value;
   if (!p) return;
+  lastTriedFp.value = p.fingerprint;
   pendingKey.value = null;
   await connect(p.fingerprint);
 }
@@ -300,7 +308,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 首次连接：TOFU 确认 -->
-    <div v-if="pendingKey" class="hk-mask">
+    <div v-if="pendingKey" class="hk-mask" @click.self="pendingKey = null">
       <div class="hk-card">
         <div class="hk-head">
           <span class="hk-dot warn"></span>

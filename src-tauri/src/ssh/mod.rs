@@ -94,6 +94,7 @@ impl client::Handler for ClientHandler {
 // ---------------------------------------------------------------- 数据模型
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConnectOpts {
     pub host: String,
     pub port: u16,
@@ -118,12 +119,14 @@ pub enum ConnectError {
         host: String,
         port: u16,
         fingerprint: String,
+        #[serde(rename = "keyType")]
         key_type: String,
     },
     HostKeyMismatch {
         host: String,
         port: u16,
         fingerprint: String,
+        #[serde(rename = "storedFingerprint")]
         stored_fingerprint: String,
     },
     Other {
