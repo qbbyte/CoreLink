@@ -39,6 +39,7 @@ export interface RemoteEntry {
   perm: string;
 }
 
+
 export const store = reactive({
   /** 全部来自本地 sessions.json，无内置数据 */
   sessions: [] as SessionMeta[],
@@ -86,8 +87,31 @@ export const store = reactive({
     drawerOpen: true,
     /** 递增即请求侧栏聚焦搜索框 */
     searchFocusTick: 0,
+    /** 终端配色：只有终端区跟着变，其余 UI 始终浅色 */
+    termTheme: initialTermTheme(),
   },
 });
+
+export type TermTheme = "dark" | "light";
+
+function initialTermTheme(): TermTheme {
+  try {
+    const v = localStorage.getItem("corelink.termTheme");
+    if (v === "light" || v === "dark") return v;
+  } catch {
+    // 隐私模式或非浏览器环境
+  }
+  return "dark";
+}
+
+export function setTermTheme(mode: TermTheme) {
+  store.ui.termTheme = mode;
+  try {
+    localStorage.setItem("corelink.termTheme", mode);
+  } catch {
+    // 忽略
+  }
+}
 
 // ---------------------------------------------------------------- sessions
 

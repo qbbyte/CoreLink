@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Plug, KeyRound } from "lucide-vue-next";
+import { Plug, KeyRound, Sun, Moon } from "lucide-vue-next";
 import "@xterm/xterm/css/xterm.css";
 import {
   store,
@@ -19,6 +19,7 @@ import {
   saveCredential,
   deleteCredential,
   upsertSession,
+  setTermTheme,
 } from "../store";
 
 const props = defineProps<{ tabId: string; active: boolean }>();
@@ -113,6 +114,71 @@ function b64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
+const isDark = computed(() => store.ui.termTheme === "dark");
+
+/** 深色终端：深灰底而非纯黑，降低眩光；暖白前景避免冷白发刺 */
+const DARK_THEME = {
+  background: "#0f1419",
+  foreground: "#d6dde6",
+  cursor: "#6cb6ff",
+  cursorAccent: "#0f1419",
+  selectionBackground: "#2a4463",
+  black: "#2a2f36",
+  red: "#f07178",
+  green: "#8bd49c",
+  yellow: "#e5b567",
+  blue: "#6cb6ff",
+  magenta: "#c792ea",
+  cyan: "#4ec9b0",
+  white: "#d6dde6",
+  brightBlack: "#6b7785",
+  brightRed: "#ff8b92",
+  brightGreen: "#a5e6b8",
+  brightYellow: "#f5cd7c",
+  brightBlue: "#8ecbff",
+  brightMagenta: "#dbb0f5",
+  brightCyan: "#7ce0cc",
+  brightWhite: "#f0f4f8",
+};
+
+const LIGHT_THEME = {
+  background: "#fbfcfe",
+  foreground: "#1f2933",
+  cursor: "#2f6bff",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#cfe1ff",
+  black: "#24292f",
+  red: "#cf222e",
+  green: "#1a7f37",
+  yellow: "#8a5d00",
+  blue: "#2f6bff",
+  magenta: "#8250df",
+  cyan: "#0b7285",
+  white: "#6b7a8f",
+  brightBlack: "#57606a",
+  brightRed: "#a40e26",
+  brightGreen: "#116329",
+  brightYellow: "#7d4e00",
+  brightBlue: "#1f5bef",
+  brightMagenta: "#6639ba",
+  brightCyan: "#0a5f6e",
+  brightWhite: "#8e9aab",
+};
+
+const currentTheme = computed(() => (isDark.value ? DARK_THEME : LIGHT_THEME));
+
+function toggleTheme() {
+  setTermTheme(isDark.value ? "light" : "dark");
+}
+
+watch(
+  () => store.ui.termTheme,
+  () => {
+    if (!term) return;
+    term.options.theme = currentTheme.value;
+  }
+);
+
 function initTerm() {
   if (!hostRef.value) return;
   term = new Terminal({
@@ -133,29 +199,7 @@ function initTerm() {
     // 自动把过淡的 ANSI 色提亮到可读，避免灰字糊在白底上
     minimumContrastRatio: 4.5,
     drawBoldTextInBrightColors: true,
-    theme: {
-      background: "#fbfcfe",
-      foreground: "#1f2933",
-      cursor: "#2f6bff",
-      cursorAccent: "#ffffff",
-      selectionBackground: "#cfe1ff",
-      black: "#24292f",
-      red: "#cf222e",
-      green: "#1a7f37",
-      yellow: "#8a5d00",
-      blue: "#2f6bff",
-      magenta: "#8250df",
-      cyan: "#0b7285",
-      white: "#6b7a8f",
-      brightBlack: "#57606a",
-      brightRed: "#a40e26",
-      brightGreen: "#116329",
-      brightYellow: "#7d4e00",
-      brightBlue: "#1f5bef",
-      brightMagenta: "#6639ba",
-      brightCyan: "#0a5f6e",
-      brightWhite: "#8e9aab",
-    },
+    theme: currentTheme.value,
   });
 
   fit = new FitAddon();
@@ -311,12 +355,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="pane">
+  <section class="pane" :class="{ 'theme-dark': isDark }">
     <div class="panel-toolbar">
       <span class="panel-title">终端 · {{ meta?.name ?? "会话已删除" }}</span>
       <span class="sep"></span>
       <button class="btn-ghost btn-tiny" :disabled="!sessionId" @click="disconnect">断开</button>
       <span class="grow"></span>
+      <button
+        class="icon-btn"
+        :title="isDark ? '切换为浅色终端' : '切换为深色终端'"
+        @click="toggleTheme"
+      >
+        <component :is="isDark ? Sun : Moon" :size="13" :stroke-width="1.5" />
+      </button>
       <span v-if="sessionId" class="enc">已连接</span>
       <span v-else class="enc">{{ store.conn.encoding }}</span>
     </div>
@@ -451,6 +502,20 @@ onBeforeUnmount(() => {
 .enc {
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+}
+.icon-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.icon-btn:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
 }
 
 .btn-tiny {
@@ -604,6 +669,29 @@ onBeforeUnmount(() => {
 }
 .term-host :deep(.xterm-viewport)::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ---------------- 深色终端：只染终端画布，外围仍是浅色 UI ---------------- */
+.theme-dark .term-host {
+  background: #0f1419;
+}
+.theme-dark .term-host :deep(.xterm-viewport)::-webkit-scrollbar-thumb {
+  background: rgba(214, 221, 230, 0.22);
+  background-clip: content-box;
+}
+.theme-dark .term-host :deep(.xterm-viewport)::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 221, 230, 0.38);
+  background-clip: content-box;
+}
+/* 空状态压在深色画布上，文字要换成浅色 */
+.theme-dark .empty-icon {
+  color: #46525f;
+}
+.theme-dark .empty-title {
+  color: #c7d0da;
+}
+.theme-dark .empty-note {
+  color: #7c8899;
 }
 
 /* ---------------- 空状态 ---------------- */
