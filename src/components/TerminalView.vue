@@ -37,6 +37,7 @@ import {
   deleteCredential,
   upsertSession,
   setTermTheme,
+  oneLineScript,
 } from "../store";
 
 const props = defineProps<{ tabId: string; active: boolean }>();
@@ -576,12 +577,14 @@ async function connect(acceptFingerprint?: string) {
     }
 
     // 登录后自动执行（典型用途：彩色提示符、ls 别名），只作用于当前会话
-    const script = store.ui.loginScript.trim();
-    if (script && sessionId) {
+    const cmd = oneLineScript(store.ui.loginScript);
+    if (cmd && sessionId) {
       const sid = sessionId;
+      // 压成一行只回显一次；再 clear 一次把回显擦掉，屏幕上只留新的彩色提示符
+      const text = store.ui.loginScriptClear ? `${cmd}; clear` : cmd;
       setTimeout(() => {
         if (sessionId === sid) {
-          invoke("pty_input", { id: sid, data: script + "\n" }).catch(() => {});
+          invoke("pty_input", { id: sid, data: text + "\n" }).catch(() => {});
         }
       }, 400);
     }

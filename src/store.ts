@@ -97,6 +97,8 @@ export const store = reactive({
     termFont: readTermFont(),
     /** 连接成功后自动执行的命令（只影响当前会话） */
     loginScript: readLoginScript(),
+    /** 执行完是否清屏，抹掉命令行本身的回显 */
+    loginScriptClear: readLoginClear(),
     /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
     termInsert: "",
     /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */
@@ -172,6 +174,36 @@ export function setLoginScript(text: string) {
   store.ui.loginScript = text;
   try {
     localStorage.setItem("corelink.loginScript", text);
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 把多行脚本压成一条可执行命令：
+ * 逐行发送会让 shell 把每行都回显出来，屏幕上留一串命令；压成一行只回显一次，
+ * 再配合「执行后清屏」就完全看不见。注释行必须剔除，否则 `; #` 会把后面的命令全注释掉。
+ */
+export function oneLineScript(script: string): string {
+  return script
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"))
+    .join("; ");
+}
+
+function readLoginClear(): boolean {
+  try {
+    return localStorage.getItem("corelink.loginScriptClear") !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setLoginClear(on: boolean) {
+  store.ui.loginScriptClear = on;
+  try {
+    localStorage.setItem("corelink.loginScriptClear", on ? "1" : "0");
   } catch {
     // 忽略
   }

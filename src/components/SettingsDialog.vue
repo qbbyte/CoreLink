@@ -7,6 +7,7 @@ import {
   clearAllCredentials,
   setTermFont,
   setLoginScript,
+  setLoginClear,
   FONT_CHOICES,
   COLOR_PS1_SCRIPT,
 } from "../store";
@@ -123,10 +124,18 @@ function close() {
           </button>
         </div>
 
+        <label class="check">
+          <input
+            type="checkbox"
+            :checked="store.ui.loginScriptClear"
+            @change="setLoginClear(($event.target as HTMLInputElement).checked)"
+          />
+          <span>执行后清屏（回显的命令行会被擦掉）</span>
+        </label>
+
         <p class="note">
           只对当前会话生效，不会改动服务器上的文件。想永久生效，把这段写进
-          <span class="mono">~/.bashrc</span>。部分程序（如 <span class="mono">ls</span>、
-          <span class="mono">git</span>）的彩色来自服务端 ANSI 输出，终端本身已经支持 256 色。
+          <span class="mono">~/.bashrc</span>。执行时多行会合并成一条命令，注释行会被忽略。
         </p>
 
         <div class="sec-title">本地数据</div>
@@ -270,6 +279,20 @@ function close() {
   font-size: var(--fs-11);
   line-height: 1.7;
   color: var(--c-text-tertiary);
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  cursor: pointer;
+}
+.check input {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--c-accent);
+  cursor: pointer;
 }
 .text-btn {
   display: inline-flex;
