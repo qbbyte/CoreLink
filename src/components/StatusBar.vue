@@ -48,6 +48,21 @@ const sftpLabel = computed(() => {
   }
 });
 
+/** 当前标签的会话，标签 id 就是会话 id */
+const activeSession = computed(
+  () => store.sessions.find((s) => s.id === store.activeTab) ?? null
+);
+
+/**
+ * 状态栏最该回答"我连的是哪台机器"。端口只有非 22 时才写出来，
+ * 免得每台都拖一条 :22 占位。
+ */
+const hostLabel = computed(() => {
+  const s = activeSession.value;
+  if (!s) return "";
+  return `${s.user}@${s.host}${s.port && s.port !== 22 ? `:${s.port}` : ""}`;
+});
+
 /**
  * 状态栏只做"缩略"：看过一次资源面板后留下最后一次读数，
  * 不为了这两个数字额外开采样。点它直接跳到资源页。
@@ -66,8 +81,12 @@ const sysHint = computed(() => {
       <span class="dot" :class="dotClass"></span>
       {{ label }}
     </span>
-    <span class="sep"></span>
-    <span class="item tabular">{{ store.conn.banner || "—" }}</span>
+    <template v-if="hostLabel">
+      <span class="sep"></span>
+      <span class="item host" :title="store.conn.banner || hostLabel">
+        <span class="host-name tabular">{{ hostLabel }}</span>
+      </span>
+    </template>
     <span class="sep"></span>
     <span class="item">{{ sftpLabel }}</span>
     <span class="grow"></span>
@@ -110,6 +129,18 @@ const sysHint = computed(() => {
   height: 10px;
   background: var(--c-border-strong);
 }
+
+/* 主机串可以很长（域名 / IPv6），给个上限，超出省略，完整值和 banner 走 tooltip */
+.host {
+  max-width: 320px;
+  min-width: 0;
+  overflow: hidden;
+}
+.host-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .grow {
   flex: 1 1 auto;
 }
@@ -136,6 +167,9 @@ const sysHint = computed(() => {
 @media (max-width: 1080px) {
   .sys-wrap {
     display: none;
+  }
+  .host {
+    max-width: 180px;
   }
 }
 </style>

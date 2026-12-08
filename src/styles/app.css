@@ -50,16 +50,22 @@ input {
 }
 
 .grid-shell {
+  position: relative;
   display: grid;
   height: 100vh;
   width: 100vw;
   overflow: hidden;
-  /* 固定列随视口收放：48 / 180–260 / 1fr / 260–380，永不溢出 */
-  grid-template-columns:
-    var(--w-activitybar) clamp(180px, 18vw, 260px) minmax(0, 1fr)
-    clamp(260px, 26vw, 380px);
+  /* 三个尺寸都可被拖拽覆盖：JS 把用户拉的像素值写在 .grid-shell 的内联 style 上，
+     没拖过就走这里的默认值（随视口收放，48 / 180–260 / 1fr / 260–380，永不溢出）。 */
+  --w-side: clamp(180px, 18vw, 260px);
+  --w-sftp: clamp(260px, 26vw, 380px);
+  --h-drawer-h: var(--h-drawer);
+  /* 收起抽屉时 --h-drawer-h 还是用户拉的那个值，实际占位要单独一条 */
+  --h-drawer-cur: var(--h-drawer-h);
+  grid-template-columns: var(--w-activitybar) var(--w-side) minmax(0, 1fr)
+    var(--w-sftp);
   grid-template-rows:
-    var(--h-titlebar) minmax(0, 1fr) var(--h-drawer)
+    var(--h-titlebar) minmax(0, 1fr) var(--h-drawer-cur)
     var(--h-statusbar);
   grid-template-areas:
     "title title title title"
@@ -92,9 +98,92 @@ input {
 
 /* 抽屉收起：整行高度归零，工作区吃满，不留空白 */
 .grid-shell[data-drawer="off"] {
-  --h-drawer: 0px;
+  --h-drawer-cur: 0px;
 }
 .grid-shell[data-drawer="off"] .area-drawer {
+  display: none;
+}
+
+/* ---------------- 分隔条：拖动改宽窄，双击恢复默认 ---------------- */
+.resizer {
+  position: absolute;
+  z-index: 30;
+  /* 触屏上别把拖拽抢成滚动 */
+  touch-action: none;
+  background: transparent;
+}
+/* 平时完全隐形，只在 hover / 拖动时透出一条强调色线 */
+.resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 2px;
+  background: var(--c-accent);
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    width var(--dur-fast) var(--ease),
+    height var(--dur-fast) var(--ease);
+}
+.resizer:hover::after,
+.resizer.is-dragging::after {
+  opacity: 0.55;
+}
+
+.resizer-col {
+  width: 7px;
+  cursor: col-resize;
+}
+.resizer-col::after {
+  width: 1px;
+  height: 100%;
+}
+.resizer-col:hover::after,
+.resizer-col.is-dragging::after {
+  width: 2px;
+}
+
+.resizer-row {
+  height: 7px;
+  cursor: row-resize;
+}
+.resizer-row::after {
+  width: 100%;
+  height: 1px;
+}
+.resizer-row:hover::after,
+.resizer-row.is-dragging::after {
+  height: 2px;
+}
+
+/* 拖出面板边界时光标不闪回箭头 */
+body.is-col-resizing,
+body.is-col-resizing * {
+  cursor: col-resize !important;
+}
+body.is-row-resizing,
+body.is-row-resizing * {
+  cursor: row-resize !important;
+}
+
+.area-resizer-side {
+  left: calc(var(--w-activitybar) + var(--w-side) - 3.5px);
+  top: var(--h-titlebar);
+  bottom: calc(var(--h-statusbar) + var(--h-drawer-cur));
+}
+.area-resizer-sftp {
+  right: calc(var(--w-sftp) - 3.5px);
+  top: var(--h-titlebar);
+  bottom: calc(var(--h-statusbar) + var(--h-drawer-cur));
+}
+.area-resizer-drawer {
+  left: var(--w-activitybar);
+  right: 0;
+  bottom: calc(var(--h-statusbar) + var(--h-drawer-cur) - 3.5px);
+}
+/* 抽屉收起了就没有可拖的边 */
+.grid-shell[data-drawer="off"] .area-resizer-drawer {
   display: none;
 }
 

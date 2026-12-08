@@ -50,7 +50,7 @@ src/
     TerminalView.vue    单个标签的终端外壳，只做装配与会话→表单回填
     SftpPane.vue        SFTP 面板外壳，只做装配
     TransferDrawer.vue  传输队列（由 DrawerShell 托管，隐藏自己的标题）
-    DrawerShell.vue     底部抽屉外壳：传输队列 / 资源监控两个页签
+    DrawerShell.vue     底部抽屉外壳：传输队列 / 资源监控 / 端口占用三个页签
     StatusBar.vue       状态栏（含 CPU / 内存缩略指标）
     NewSessionDialog.vue 新建 / 编辑会话
     SettingsDialog.vue  设置外壳（左栏导航 + 切页）
@@ -75,7 +75,7 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 ## 已实现
 
-- 三区 + 抽屉 + 状态栏的完整布局，严格贴边、1px 分割线、无外边距；抽屉里三页共存（传输队列 / 资源监控 / 端口占用），共用同一个 `Ctrl+J` 与行高。
+- 三区 + 抽屉 + 状态栏的完整布局，严格贴边、1px 分割线、无外边距；抽屉里三页共存（传输队列 / 资源监控 / 端口占用），共用同一个 `Ctrl+J` 与行高。会话侧栏、文件面板、抽屉这三条边界都能拖：平时是 7px 的隐形热区，悬停才透出一条强调色细线，拖完把尺寸记进 localStorage，双击回到默认。默认尺寸按视口比例算（`clamp(180px,18vw,260px)` 这类），所以没拖过的时候窗口缩放仍然自适应。
 - 浅色液态玻璃：标题栏、图标栏、状态栏使用 `.glass-bar` / 玻璃底。
 - SSH 连接 → 密码认证 → PTY → shell，输出经 **base64 + 流式 TextDecoder** 送到 xterm，跨包截断的多字节字符不乱码。
 - 终端输入转发、窗口尺寸同步（`pty_resize`）、断开连接。

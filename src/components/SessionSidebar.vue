@@ -48,7 +48,7 @@ async function remove(id: string, name: string) {
 </script>
 
 <template>
-  <aside class="panel sidebar">
+  <aside class="panel session-side">
     <div class="panel-toolbar">
       <input ref="searchRef" v-model="q" class="search" placeholder="搜索会话 / 主机" spellcheck="false" />
       <button class="icon-btn" title="新建会话" @click="createNew">
@@ -103,7 +103,9 @@ async function remove(id: string, name: string) {
 </template>
 
 <style scoped>
-.sidebar {
+/* 类名不能再叫 .sidebar：uno 里同名 shortcut 带 `w-260px`，
+   会把列宽写死、拖不动的正是这一条。宽度统一交给 grid 的 --w-side。 */
+.session-side {
   border-right: 1px solid var(--c-border-subtle);
   container-type: inline-size;
 }
