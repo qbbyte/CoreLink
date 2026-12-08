@@ -11,7 +11,6 @@ import {
   pushToActiveSession,
   oneLineScript,
   FONT_CHOICES,
-  COLOR_PS1_SCRIPT,
   BT_PS1_SCRIPT,
   DEFAULT_PS1_SCRIPT,
 } from "../store";
@@ -130,10 +129,6 @@ function close() {
           <button class="text-btn" @click="useTemplate(BT_PS1_SCRIPT)">
             <Wand2 :size="12" :stroke-width="1.5" />
             宝塔风格
-          </button>
-          <button class="text-btn" @click="useTemplate(COLOR_PS1_SCRIPT)">
-            <Wand2 :size="12" :stroke-width="1.5" />
-            冒号风格
           </button>
           <button class="text-btn" :disabled="!store.ui.loginScript" @click="resetPs1">
             恢复默认

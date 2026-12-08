@@ -125,13 +125,6 @@ export const FONT_CHOICES = [
   "Sarasa Mono SC",
 ];
 
-/** 彩色提示符 + ls 彩色，POSIX/bash 通用，不会改动服务器上的文件 */
-export const COLOR_PS1_SCRIPT = [
-  "export PS1='\\[\\e[32m\\]\\u@\\h\\[\\e[0m\\]:\\[\\e[1;34m\\]\\w\\[\\e[0m\\]\\$ '",
-  "alias ls='ls --color=auto'",
-  "alias ll='ls -alF --color=auto'",
-].join("\n");
-
 /**
  * 宝塔风格：方括号包住、主机名橙色（256 色 208）、只显示当前目录名，
  * 与 BT-Panel 终端里 `[root@VM-0-4-centos ~]#` 的观感一致；`\$` 让普通用户显示 $。
@@ -172,9 +165,20 @@ export function setTermFont(next: Partial<TermFont>) {
   }
 }
 
+/**
+ * 旧版「冒号风格」模板（`\u@\h:` + 绿色）已下线：命中这条特征就当作空脚本，
+ * 让老用户回到服务器原生提示符，而不是继续背着一个我们不再提供的样式。
+ */
+const LEGACY_COLON_PS1 = "export PS1='\\[\\e[32m\\]\\u@\\h";
+
 function readLoginScript(): string {
   try {
-    return localStorage.getItem("corelink.loginScript") ?? "";
+    const v = localStorage.getItem("corelink.loginScript") ?? "";
+    if (v.trimStart().startsWith(LEGACY_COLON_PS1)) {
+      localStorage.removeItem("corelink.loginScript");
+      return "";
+    }
+    return v;
   } catch {
     return "";
   }
