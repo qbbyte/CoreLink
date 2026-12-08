@@ -3,7 +3,7 @@ import { computed, ref, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   ArrowUpToLine,
   ArrowDownToLine,
@@ -151,22 +151,39 @@ const busy = ref(false);
 /** null = 未编辑；字符串 = 正在编辑的路径草稿 */
 const pathEdit = ref<string | null>(null);
 const pathInput = ref<HTMLInputElement>();
+/** 路径输入的一行提示（本地盘符、非法输入），2.5s 自动消失 */
+const pathErr = ref("");
+
+let pathErrTimer: number | null = null;
+/** 上一次没通过校验的输入，重开输入框时带回，省得重新粘贴 */
+let pathDraft = "";
+function flashPathErr(msg: string) {
+  pathErr.value = msg;
+  if (pathErrTimer !== null) window.clearTimeout(pathErrTimer);
+  pathErrTimer = window.setTimeout(() => (pathErr.value = ""), 3200);
+}
 
 function startPathEdit() {
-  pathEdit.value = store.sftp.remotePath || "/";
+  pathEdit.value = pathDraft || store.sftp.remotePath || "/";
+  pathErr.value = "";
   nextTick(() => {
     pathInput.value?.focus();
     pathInput.value?.select();
   });
 }
 
-/** 把用户输入整理成绝对路径：支持相对路径与 ~ 以外的 .. / . 折叠 */
+/** 把用户输入整理成绝对路径：支持相对路径与 .. / . 折叠 */
 function normalizeRemote(raw: string): string | null {
   let p = raw.trim();
   if (!p) return null;
+  // Windows 盘符 / 反斜杠路径是本地路径，远端一定不存在，直接提示避免白跑一次请求
+  if (/^[A-Za-z]:[\\/]/.test(p) || /^\\\\/.test(p)) {
+    flashPathErr("这是本地路径，请输入服务器上的绝对路径（如 /www/wwwroot）");
+    return null;
+  }
   if (p === "~" || p.startsWith("~/")) {
-    // 不知道远端家目录时按绝对根处理，避免误跳到错误目录
-    p = p.slice(1) || "/";
+    flashPathErr("不支持 ~，请直接写绝对路径（如 /root/www）");
+    return null;
   }
   if (!p.startsWith("/")) {
     const base = (store.sftp.remotePath || "/").replace(/\/+$/, "");
@@ -189,12 +206,26 @@ async function commitPath() {
   pathEdit.value = null;
   if (raw === null) return;
   const target = normalizeRemote(raw);
-  if (!target || target === store.sftp.remotePath) return;
+  if (!target) {
+    // 校验没过（本地路径 / ~）：记住草稿，下次点开可直接改
+    if (raw.trim()) pathDraft = raw.trim();
+    return;
+  }
+  pathDraft = "";
+  if (target === store.sftp.remotePath) return;
   await listDir(target);
 }
 
 function cancelPath() {
   pathEdit.value = null;
+}
+
+/** 显式接管 Ctrl+V：不依赖 WebView2 的默认粘贴行为，粘贴即整体替换整条路径 */
+async function pasteIntoPath() {
+  if (pathEdit.value === null) return;
+  const text = await readText().catch(() => "");
+  if (!text) return;
+  pathEdit.value = text.trim();
 }
 
 function startMkdir() {
@@ -385,20 +416,24 @@ function iconOf(e: { dir: boolean; name: string }) {
           placeholder="/var/log"
           @keydown.enter.prevent="commitPath"
           @keydown.esc.prevent="cancelPath"
+          @keydown.ctrl.v.prevent="pasteIntoPath"
+          @keydown.meta.v.prevent="pasteIntoPath"
           @blur="commitPath"
         />
         <template v-else>
-          <div class="crumb-path">
+          <div class="crumb-path" title="点击空白处输入或粘贴路径，回车跳转" @click.self="startPathEdit">
             <template v-for="(c, i) in crumbs" :key="c.path">
               <span v-if="i > 1" class="slash">/</span>
               <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>
             </template>
           </div>
-          <button class="icon-btn jump" title="输入路径跳转" @click="startPathEdit">
+          <button class="icon-btn jump" title="输入或粘贴路径后回车跳转" @click="startPathEdit">
             <CornerDownLeft :size="12" :stroke-width="1.5" />
           </button>
         </template>
       </div>
+
+      <div v-if="pathErr && pathEdit === null" class="path-err">{{ pathErr }}</div>
 
       <div v-if="editing" class="edit-row">
         <span class="edit-label">{{ editing.mode === "mkdir" ? "新文件夹" : "重命名" }}</span>
@@ -752,17 +787,28 @@ function iconOf(e: { dir: boolean; name: string }) {
   overflow: hidden;
   flex: 0 0 auto;
 }
-/* 跳转按钮贴右，面包屑占满剩余宽度 */
+/* 跳转入口做成一枚小芯片，常驻可见——之前藏到 hover 里，用户根本发现不了 */
 .crumbs .jump {
+  width: 22px;
+  height: 20px;
   margin-left: auto;
   flex: 0 0 auto;
-  opacity: 0;
-  transition: opacity 0.12s;
+  border-radius: 5px;
+  background: var(--c-bg-hover);
+  color: var(--c-text-secondary);
 }
-.crumbs:hover .jump,
-.crumbs:focus-within .jump,
-.crumbs .jump:focus-visible {
-  opacity: 1;
+.crumbs .jump:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.path-err {
+  flex: 0 0 auto;
+  padding: 5px var(--pad-panel-x);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--c-danger);
+  background: var(--c-danger-soft);
+  border-bottom: 1px solid var(--c-border-subtle);
 }
 .path-input {
   flex: 1 1 auto;
@@ -790,6 +836,7 @@ function iconOf(e: { dir: boolean; name: string }) {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+  cursor: text;
 }
 .crumb {
   display: inline-flex;
