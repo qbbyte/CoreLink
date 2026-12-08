@@ -1,0 +1,34 @@
+/**
+ * 状态层入口：`store.ts` 只做 `export * from "./stores"`，
+ * 组件继续 `import { store, loadSessions } from "../store"`，无需改动。
+ *
+ * 分层：
+ *   state.ts      数据形状（唯一单例）
+ *   persist.ts    localStorage 读写
+ *   ui.ts         主题 / 字体 / 登录脚本
+ *   session.ts    会话列表与标签
+ *   sftp.ts       远端目录与上传下载
+ *   transfer.ts   传输队列事件
+ *   credential.ts 系统凭据库
+ *   format.ts     数值格式化
+ */
+
+export { store } from "./state";
+export type { TabConn, TabMeta } from "./state";
+
+export * from "./ui";
+export * from "./session";
+export * from "./sftp";
+export * from "./transfer";
+export * from "./credential";
+export * from "./format";
+
+export type {
+  ConnStatus,
+  LocalFileInfo,
+  RemoteEntry,
+  SessionMeta,
+  TermFont,
+  TermTheme,
+  TransferTask,
+} from "../types";

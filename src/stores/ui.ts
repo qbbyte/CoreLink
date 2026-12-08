@@ -1,0 +1,85 @@
+/**
+ * 界面偏好：终端配色、字体字号、登录脚本。
+ *
+ * 全部即时写入 localStorage，没有「保存 / 取消」概念；面板只负责展示。
+ */
+
+import { ptyInput } from "../api/ssh";
+import type { TermFont, TermTheme } from "../types";
+import { writeLoginClear, writeLoginScript, writeTermFont, writeTermTheme } from "./persist";
+import { store } from "./state";
+
+/** 把一段文本交给活动终端，粘贴到当前命令后面（不自动回车） */
+export function insertToTerminal(text: string) {
+  store.ui.termInsert = text;
+  store.ui.termInsertTick++;
+}
+
+/** 常见等宽字体；本机没装的会由浏览器回退到下一个 */
+export const FONT_CHOICES = [
+  "Cascadia Mono",
+  "Cascadia Code",
+  "JetBrains Mono",
+  "Maple Mono",
+  "Consolas",
+  "Fira Code",
+  "Sarasa Mono SC",
+];
+
+/**
+ * 宝塔风格：方括号包住、主机名橙色（256 色 208）、只显示当前目录名，
+ * 与 BT-Panel 终端里 `[root@VM-0-4-centos ~]#` 的观感一致；`\$` 让普通用户显示 $。
+ */
+export const BT_PS1_SCRIPT = [
+  "export PS1='[\\[\\e[38;5;208m\\]\\u@\\h\\[\\e[0m\\] \\W]\\$ '",
+  "alias ls='ls --color=auto'",
+  "alias ll='ls -alF --color=auto'",
+].join("\n");
+
+/** 服务器原生提示符（CentOS 默认样式），用于撤销自定义 PS1 */
+export const DEFAULT_PS1_SCRIPT = "export PS1='[\\u@\\h \\W]\\$ '";
+
+export function setTermFont(next: Partial<TermFont>) {
+  store.ui.termFont = { ...store.ui.termFont, ...next };
+  writeTermFont(store.ui.termFont);
+}
+
+export function setTermTheme(mode: TermTheme) {
+  store.ui.termTheme = mode;
+  writeTermTheme(mode);
+}
+
+export function setLoginScript(text: string) {
+  store.ui.loginScript = text;
+  writeLoginScript(text);
+}
+
+export function setLoginClear(on: boolean) {
+  store.ui.loginScriptClear = on;
+  writeLoginClear(on);
+}
+
+/**
+ * 把多行脚本压成一条可执行命令：
+ * 逐行发送会让 shell 把每行都回显出来，屏幕上留一串命令；压成一行只回显一次，
+ * 再配合「执行后清屏」就完全看不见。注释行必须剔除，否则 `; #` 会把后面的命令全注释掉。
+ */
+export function oneLineScript(script: string): string {
+  return script
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"))
+    .join("; ");
+}
+
+/** 把一段命令立刻送进当前活动会话（改模板后立刻能看到效果，不必重连） */
+export async function pushToActiveSession(text: string) {
+  const id = store.conn.sessionId;
+  if (!id || !text) return false;
+  try {
+    await ptyInput(id, text + "\n");
+    return true;
+  } catch {
+    return false;
+  }
+}
