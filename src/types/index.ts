@@ -26,6 +26,47 @@ export interface SessionMeta {
   authType?: "password" | "key";
   /** 私钥认证时的私钥文件路径 */
   keyPath?: string;
+  /** 连接途径：不填等于直连 */
+  proxy?: ProxyConfig | null;
+}
+
+/**
+ * 连接途径。
+ *
+ * - `socks5`：先连代理，再从代理里连目标；只支持无认证代理
+ * - `jump`：先登跳板机，再从它 `direct-tcpip` 到目标；密码可存系统凭据库
+ */
+export type ProxyConfig =
+  | { kind: "direct" }
+  | { kind: "socks5"; host: string; port: number }
+  | {
+      kind: "jump";
+      host: string;
+      port: number;
+      user: string;
+      /** 跳板机私钥路径；为空则用密码 */
+      keyPath?: string;
+      /** 私钥口令（加密私钥才需要） */
+      keyPassphrase?: string;
+      /** 跳板机密码：只在连接时内存里带，不写进 sessions.json */
+      password?: string;
+      /** 是否把跳板机密码存入系统凭据库 */
+      savePassword?: boolean;
+    };
+
+/** 端口转发类型：本地固定目标 / 动态（SOCKS5） */
+export type ForwardKind = "local" | "dynamic";
+
+/** 一条转发规则；`id` 由后端生成，前端新建时留空 */
+export interface ForwardRule {
+  id: string;
+  kind: ForwardKind;
+  /** 本地监听地址，默认 127.0.0.1 */
+  bindHost: string;
+  bindPort: number;
+  /** 本地转发的目标；动态转发为空 */
+  destHost: string;
+  destPort: number;
 }
 
 /** `ssh_connect` 的入参，对应 Rust 的 `ConnectOpts`（camelCase）。 */
@@ -39,6 +80,8 @@ export interface ConnectOptions {
   acceptFingerprint?: string | null;
   cols?: number;
   rows?: number;
+  /** 连接途径；不传等于直连 */
+  proxy?: ProxyConfig | null;
 }
 
 /** `ssh_connect` 的返回值，Rust 侧未做 rename，字段是 snake_case。 */

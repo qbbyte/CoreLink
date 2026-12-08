@@ -1,4 +1,6 @@
 mod known_hosts;
+pub(crate) mod forward;
+mod proxy;
 pub mod sftp;
 
 use std::collections::HashMap;
@@ -10,6 +12,7 @@ use russh::client;
 use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
 use crate::config::{
@@ -118,6 +121,36 @@ pub struct ConnectOpts {
     /// 首次申请 PTY 时的终端行数；缺省回退 32
     #[serde(default = "default_rows")]
     pub rows: u32,
+    /// 连接途径：不填等于直连
+    #[serde(default)]
+    pub proxy: Option<ProxySpec>,
+}
+
+/// 连接途径。三种形态共用一套握手与认证，只是底层字节流的来源不同。
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ProxySpec {
+    /// 直连（显式写出来的默认值）
+    Direct,
+    /// 先连 SOCKS5 代理，再从代理里连目标；只支持无认证代理
+    Socks5 { host: String, port: u16 },
+    /// 跳板机：先登一台机器，再从它 `direct-tcpip` 到目标
+    Jump {
+        host: String,
+        port: u16,
+        #[serde(default = "default_user")]
+        user: String,
+        #[serde(default)]
+        password: String,
+        #[serde(default)]
+        key_path: Option<String>,
+        #[serde(default)]
+        key_passphrase: Option<String>,
+    },
+}
+
+fn default_user() -> String {
+    "root".to_string()
 }
 
 fn default_cols() -> u32 {
@@ -147,11 +180,15 @@ pub struct SshState {
     pub(crate) sessions: Mutex<HashMap<String, SessionEntry>>,
     /// 已打开的 SFTP 通道（或失败原因），key 与会话 id 一致
     pub(crate) sftp: Mutex<HashMap<String, sftp::Slot>>,
+    /// 端口转发：外层 key 是会话 id，内层是转发 id
+    pub(crate) forwards: Mutex<HashMap<String, HashMap<String, forward::ForwardEntry>>>,
     known_path: PathBuf,
 }
 
 pub(crate) struct SessionEntry {
     tx: mpsc::Sender<Cmd>,
+    /// 转发通道要用它开 `direct-tcpip`，所以连接句柄必须跟着会话一起活着
+    handle: Arc<client::Handle<ClientHandler>>,
 }
 
 impl Default for SshState {
@@ -159,6 +196,7 @@ impl Default for SshState {
         Self {
             sessions: Mutex::new(HashMap::new()),
             sftp: Mutex::new(HashMap::new()),
+            forwards: Mutex::new(HashMap::new()),
             known_path: known_hosts::default_path(),
         }
     }
@@ -189,66 +227,278 @@ impl SshState {
             map.remove(id);
         }
     }
+
+    /// 取会话对应的连接句柄，端口转发靠它在同一条连接上开通道。
+    pub(crate) fn handle(&self, id: &str) -> AppResult<Arc<client::Handle<ClientHandler>>> {
+        self.sessions
+            .lock()
+            .map_err(|_| AppError::other("会话表锁定失败"))?
+            .get(id)
+            .map(|e| e.handle.clone())
+            .ok_or_else(|| AppError::not_connected("会话不存在或已关闭"))
+    }
+
+    pub(crate) fn add_forward(&self, session_id: &str, entry: forward::ForwardEntry) {
+        if let Ok(mut map) = self.forwards.lock() {
+            map.entry(session_id.to_string())
+                .or_default()
+                .insert(entry.rule.id.clone(), entry);
+        }
+    }
+
+    pub(crate) fn has_forward(&self, session_id: &str, forward_id: &str) -> bool {
+        self.forwards.lock().is_ok_and(|m| {
+            m.get(session_id)
+                .is_some_and(|g| g.contains_key(forward_id))
+        })
+    }
+
+    /// 停掉一条转发：从表里取出来 drop，监听循环随即退出、端口释放。
+    pub(crate) fn stop_forward(&self, forward_id: &str) -> AppResult<()> {
+        let mut map = self
+            .forwards
+            .lock()
+            .map_err(|_| AppError::other("转发表锁定失败"))?;
+        let mut found = None;
+        for group in map.values_mut() {
+            if let Some(entry) = group.remove(forward_id) {
+                found = Some(entry);
+                break;
+            }
+        }
+        match found {
+            Some(entry) => {
+                entry.stop();
+                Ok(())
+            }
+            None => Err(AppError::other("该转发不存在或已停止")),
+        }
+    }
+
+    pub(crate) fn list_forwards(&self, session_id: &str) -> Vec<forward::ForwardRule> {
+        self.forwards
+            .lock()
+            .ok()
+            .and_then(|m| {
+                m.get(session_id)
+                    .map(|g| g.values().map(|e| e.rule.clone()).collect())
+            })
+            .unwrap_or_default()
+    }
+
+    /// 会话断开时连带收掉转发，避免监听端口一直挂着却没人负责。
+    pub(crate) fn drop_forwards(&self, session_id: &str) {
+        if let Ok(mut map) = self.forwards.lock() {
+            if let Some(group) = map.remove(session_id) {
+                for (_, entry) in group {
+                    entry.stop();
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 连接阶段
 
-/// 与服务器建连（带超时）。主机密钥判定结果写进 `outcome`，由调用方决定怎么报错。
-async fn open_handle(
-    state: &SshState,
-    opts: &ConnectOpts,
-    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
-) -> AppResult<client::Handle<ClientHandler>> {
-    let handler = ClientHandler {
-        hostkey: known_hosts::host_key(&opts.host, opts.port),
-        known_path: state.known_path.clone(),
-        accept_fingerprint: opts.accept_fingerprint.clone(),
-        outcome: outcome.clone(),
-    };
-
-    let config = Arc::new(client::Config {
-        // 主动保活而不是靠空闲超时踢连接：挂机时定期 keepalive，连续多次无回应才断
+/// 客户端配置：主动保活，不靠服务端空闲超时踢人。
+fn client_config() -> Arc<client::Config> {
+    Arc::new(client::Config {
         inactivity_timeout: None,
         keepalive_interval: Some(KEEPALIVE_INTERVAL),
         keepalive_max: KEEPALIVE_MAX_MISSED,
         ..Default::default()
-    });
+    })
+}
 
+/// 每台主机一份 TOFU 校验器：指纹按 `host:port` 读 `known_hosts`。
+fn handler_for(
+    state: &SshState,
+    host: &str,
+    port: u16,
+    accept_fingerprint: Option<String>,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+) -> ClientHandler {
+    ClientHandler {
+        hostkey: known_hosts::host_key(host, port),
+        known_path: state.known_path.clone(),
+        accept_fingerprint,
+        outcome: outcome.clone(),
+    }
+}
+
+/// 把握手错误翻成结构化错误：主机密钥问题要让前端能弹确认框。
+fn connect_error(
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    host: &str,
+    port: u16,
+    err: &russh::Error,
+) -> AppError {
+    let recorded = outcome.lock().ok().and_then(|g| g.clone());
+    match recorded {
+        Some(o) if o.state == KeyState::Unknown => AppError::HostKeyUnknown {
+            host: host.to_string(),
+            port,
+            fingerprint: o.fingerprint,
+            key_type: o
+                .openssh
+                .split_whitespace()
+                .next()
+                .unwrap_or("unknown")
+                .to_string(),
+        },
+        Some(o) if o.state == KeyState::Mismatch => AppError::HostKeyMismatch {
+            host: host.to_string(),
+            port,
+            fingerprint: o.fingerprint,
+            stored_fingerprint: o.stored_fingerprint,
+        },
+        _ => AppError::other(format!("连接失败：{err}")),
+    }
+}
+
+fn timeout_error(host: &str, port: u16) -> AppError {
+    AppError::other(format!(
+        "连接 {host}:{port} 超时：{} 秒内未建立连接，检查网络、端口或防火墙",
+        CONNECT_TIMEOUT.as_secs()
+    ))
+}
+
+/// 直连一台主机（带超时）。
+async fn open_direct(
+    state: &SshState,
+    host: &str,
+    port: u16,
+    accept_fingerprint: Option<String>,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+) -> AppResult<client::Handle<ClientHandler>> {
+    let handler = handler_for(state, host, port, accept_fingerprint, outcome);
+    let addr = (host.to_string(), port);
     match tokio::time::timeout(
         CONNECT_TIMEOUT,
-        client::connect(config, (opts.host.as_str(), opts.port), handler),
+        client::connect(client_config(), addr, handler),
     )
     .await
     {
-        Err(_) => Err(AppError::other(format!(
-            "连接超时：{} 秒内未建立连接，检查网络、端口或防火墙",
-            CONNECT_TIMEOUT.as_secs()
-        ))),
+        Err(_) => Err(timeout_error(host, port)),
+        Ok(Err(e)) => Err(connect_error(outcome, host, port, &e)),
         Ok(Ok(handle)) => Ok(handle),
-        Ok(Err(e)) => {
-            let recorded = outcome.lock().ok().and_then(|g| g.clone());
-            Err(match recorded {
-                Some(o) if o.state == KeyState::Unknown => AppError::HostKeyUnknown {
-                    host: opts.host.clone(),
-                    port: opts.port,
-                    fingerprint: o.fingerprint.clone(),
-                    key_type: o
-                        .openssh
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("unknown")
-                        .to_string(),
-                },
-                Some(o) if o.state == KeyState::Mismatch => AppError::HostKeyMismatch {
-                    host: opts.host.clone(),
-                    port: opts.port,
-                    fingerprint: o.fingerprint.clone(),
-                    stored_fingerprint: o.stored_fingerprint.clone(),
-                },
-                _ => AppError::other(format!("连接失败：{e}")),
-            })
-        }
     }
+}
+
+/// 在任意已就绪的字节流上跑 SSH 握手（SOCKS5 代理、跳板机通道都走这里）。
+async fn open_via_stream<R>(
+    state: &SshState,
+    host: &str,
+    port: u16,
+    accept_fingerprint: Option<String>,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    stream: R,
+) -> AppResult<client::Handle<ClientHandler>>
+where
+    R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let handler = handler_for(state, host, port, accept_fingerprint, outcome);
+    match tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        client::connect_stream(client_config(), stream, handler),
+    )
+    .await
+    {
+        Err(_) => Err(timeout_error(host, port)),
+        Ok(Err(e)) => Err(connect_error(outcome, host, port, &e)),
+        Ok(Ok(handle)) => Ok(handle),
+    }
+}
+
+/// 按 `proxy` 选择底层流：直连、SOCKS5 代理或跳板机。
+async fn open_any(
+    state: &SshState,
+    opts: &ConnectOpts,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+) -> AppResult<client::Handle<ClientHandler>> {
+    match opts.proxy.as_ref() {
+        None | Some(ProxySpec::Direct) => {
+            open_direct(
+                state,
+                &opts.host,
+                opts.port,
+                opts.accept_fingerprint.clone(),
+                outcome,
+            )
+            .await
+        }
+        Some(ProxySpec::Socks5 { host, port }) => {
+            let stream = proxy::socks5_stream(host, *port, &opts.host, opts.port).await?;
+            open_via_stream(
+                state,
+                &opts.host,
+                opts.port,
+                opts.accept_fingerprint.clone(),
+                outcome,
+                stream,
+            )
+            .await
+        }
+        Some(ProxySpec::Jump { .. }) => open_via_jump(state, opts, outcome).await,
+    }
+}
+
+/// 跳板机：先按普通 SSH 登上去，再从它开一条 `direct-tcpip` 到目标，把通道当成 socket。
+async fn open_via_jump(
+    state: &SshState,
+    opts: &ConnectOpts,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+) -> AppResult<client::Handle<ClientHandler>> {
+    let Some(ProxySpec::Jump {
+        host,
+        port,
+        user,
+        password,
+        key_path,
+        key_passphrase,
+    }) = opts.proxy.as_ref()
+    else {
+        return Err(AppError::other("内部错误：跳板机参数缺失"));
+    };
+
+    let mut jump =
+        open_direct(state, host, *port, opts.accept_fingerprint.clone(), outcome).await?;
+    let jump_opts = ConnectOpts {
+        host: host.clone(),
+        port: *port,
+        user: user.clone(),
+        password: password.clone(),
+        key_path: key_path.clone(),
+        key_passphrase: key_passphrase.clone(),
+        accept_fingerprint: opts.accept_fingerprint.clone(),
+        cols: opts.cols,
+        rows: opts.rows,
+        proxy: None,
+    };
+    authenticate(&mut jump, &jump_opts)
+        .await
+        .map_err(|e| AppError::other(format!("跳板机 {host}:{port} 认证失败：{e}")))?;
+
+    let channel = jump
+        .channel_open_direct_tcpip(opts.host.clone(), u32::from(opts.port), "127.0.0.1", 0)
+        .await
+        .map_err(|e| {
+            AppError::other(format!(
+                "跳板机 {host}:{port} 无法连到 {}:{}：{e}",
+                opts.host, opts.port
+            ))
+        })?;
+
+    // 通道自己持有发送端：跳板机句柄在这里 drop 掉，连接照样能用
+    open_via_stream(
+        state,
+        &opts.host,
+        opts.port,
+        opts.accept_fingerprint.clone(),
+        outcome,
+        channel.into_stream(),
+    )
+    .await
 }
 
 /// 认证阶段：有私钥路径走公钥，否则回落到密码。
@@ -320,7 +570,7 @@ pub(crate) async fn connect(
     }
 
     let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
-    let mut handle = open_handle(state, &opts, &outcome).await?;
+    let mut handle = open_any(state, &opts, &outcome).await?;
 
     let fingerprint = outcome
         .lock()
@@ -330,6 +580,9 @@ pub(crate) async fn connect(
         .unwrap_or_default();
 
     authenticate(&mut handle, &opts).await?;
+
+    // 转发通道要在同一条连接上开，句柄交给会话表托管到断开为止
+    let handle = Arc::new(handle);
 
     let mut channel = handle
         .channel_open_session()
@@ -358,7 +611,7 @@ pub(crate) async fn connect(
     let (tx, mut rx) = mpsc::channel::<Cmd>(64);
 
     // 同一条连接上再开一个 sftp subsystem 通道；失败不阻断终端使用
-    let slot = match sftp::open(&handle).await {
+    let slot = match sftp::open(handle.as_ref()).await {
         Ok((session, cwd)) => sftp::Slot::Ready {
             session: Arc::new(session),
             cwd,
@@ -403,7 +656,7 @@ pub(crate) async fn connect(
         .sessions
         .lock()
         .map_err(|_| AppError::other("会话表锁定失败"))?
-        .insert(id.clone(), SessionEntry { tx });
+        .insert(id.clone(), SessionEntry { tx, handle });
 
     Ok(ConnectResult {
         session_id: id,
@@ -449,6 +702,8 @@ pub(crate) async fn disconnect(state: &SshState, id: &str) -> AppResult<()> {
         .remove(id);
 
     state.drop_sftp(id);
+    // 会话没了，它开的转发也不该继续监听
+    state.drop_forwards(id);
 
     if let Some(entry) = entry {
         let _ = entry.tx.send(Cmd::Close).await;

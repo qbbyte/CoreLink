@@ -9,8 +9,11 @@ import { sessionUpsert } from "../api/session";
 import type { SessionMeta } from "../types";
 import { store } from "./state";
 
+/** 凭据的键只有三元组，跳板机也复用同一套 */
+type CredKey = Pick<SessionMeta, "host" | "port" | "user">;
+
 /** 从系统凭据库取密码，没有就返回空串 */
-export async function loadCredential(meta: SessionMeta): Promise<string> {
+export async function loadCredential(meta: CredKey): Promise<string> {
   try {
     const res = await credentialGet(meta.host, meta.port, meta.user);
     return res.found ? res.password : "";
@@ -19,12 +22,12 @@ export async function loadCredential(meta: SessionMeta): Promise<string> {
   }
 }
 
-export async function saveCredential(meta: SessionMeta, password: string) {
+export async function saveCredential(meta: CredKey, password: string) {
   if (!password) return;
   await credentialSave(meta.host, meta.port, meta.user, password);
 }
 
-export async function deleteCredential(meta: SessionMeta) {
+export async function deleteCredential(meta: CredKey) {
   try {
     await credentialDelete(meta.host, meta.port, meta.user);
   } catch {

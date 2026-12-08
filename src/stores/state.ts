@@ -10,6 +10,7 @@ import { reactive } from "vue";
 import type {
   ConnStatus,
   FilePreviewState,
+  ForwardRule,
   RemoteEntry,
   SessionMeta,
   TermFont,
@@ -71,6 +72,11 @@ export const store = reactive({
 
   /** 真实传输队列，初始为空 */
   transfers: [] as TransferTask[],
+
+  /** 端口转发：只显示当前活动会话的规则，权威数据仍在 Rust 侧 */
+  forwards: [] as ForwardRule[],
+  /** 转发面板是否打开 */
+  forwardOpen: false,
 
   ui: {
     newSessionOpen: false,

@@ -42,6 +42,11 @@ pub const PTY_ROWS_RANGE: std::ops::RangeInclusive<u32> = 5..=300;
 /// 申请的终端类型。256 色是服务端识别度最好的一种。
 pub const TERM_TYPE: &str = "xterm-256color";
 
+// ---------------------------------------------------------------- 端口转发
+
+/// 端口转发默认绑定地址：只暴露在本机，避免误开成公网代理。
+pub const FORWARD_BIND_HOST: &str = "127.0.0.1";
+
 // ---------------------------------------------------------------- 本地存储
 
 /// 应用数据目录名（`%APPDATA%\coreLink`、`~/.local/share/coreLink` 等）。

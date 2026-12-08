@@ -30,6 +30,9 @@ export function resetSftp(status: "idle" | "error" = "idle", error = "") {
   store.sftp.selected = [];
   store.sftp.preview = null;
   store.sftp.previewLoading = false;
+  // 会话没了，转发列表与面板一起收掉（Rust 侧已在 disconnect 里停掉监听）
+  store.forwards = [];
+  store.forwardOpen = false;
 }
 
 /** 连接建立后调用：确认通道可用并把远端主目录读出来 */

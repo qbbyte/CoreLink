@@ -21,15 +21,16 @@ design-system/          设计令牌（tokens.css / glass.css）
 src/
   main.ts               挂载入口，按顺序引入设计令牌与全局样式
   App.vue               主网格（48 / 260 / 1fr / 380，行 36 / 1fr / 200 / 24）
-  types/index.ts        前后端共享类型（SessionMeta / RemoteEntry / TransferTask…）
-  api/                  23 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
-    ssh.ts sftp.ts session.ts credential.ts local.ts
+  types/index.ts        前后端共享类型（SessionMeta / RemoteEntry / TransferTask / ForwardRule…）
+  api/                  26 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
+    ssh.ts sftp.ts forward.ts session.ts credential.ts local.ts
   stores/               状态与行为，全部单向依赖 state.ts
     state.ts            唯一的 reactive 单例
     persist.ts          localStorage 读写（主题 / 字体 / 脚本）
     ui.ts               主题、字体、登录脚本
     session.ts          会话列表与标签，连接状态按标签镜像到 store.conn
     sftp.ts             远端目录浏览与上传下载发起
+    forward.ts          端口转发规则（-L / -D）的镜像与操作
     transfer.ts         sftp:progress 事件与传输队列
     credential.ts       系统凭据库
     format.ts           大小 / 速度 / 时间格式化
@@ -49,8 +50,8 @@ src/
     NewSessionDialog.vue 新建 / 编辑会话
     SettingsDialog.vue  设置外壳（左栏导航 + 切页）
     settings/           设置三页（外观 / 登录 / 数据）与共用样式
-    sftp/               SFTP 子组件与三个 composable（路径条、文件操作、拖拽）
-    terminal/           终端子组件与四个 composable（xterm 实例、连接、菜单、拖拽）
+    sftp/               SFTP 子组件与三个 composable（路径条、文件操作、拖拽）、文本预览、端口转发面板
+    terminal/           终端子组件与五个 composable（xterm 实例、连接、菜单、搜索、拖拽）
 src-tauri/
   src/main.rs           二进制入口，调用 lib::run
   src/lib.rs            应用装配与命令注册
@@ -58,8 +59,8 @@ src-tauri/
   src/error.rs          AppError（thiserror 派生）+ 手写序列化契约
   src/events.rs         EventSink 端口与事件负载
   src/adapters/         EventSink 的 Tauri 实现，唯一接触 AppHandle 的地方
-  src/commands/         23 个命令的薄壳，按领域拆成七个文件
-  src/domain/           ssh / sessions / creds / localfs，纯逻辑、可单测
+  src/commands/         26 个命令的薄壳，按领域拆成八个文件
+  src/domain/           ssh（含 forward / proxy / sftp）/ sessions / creds / localfs，纯逻辑、可单测
 ```
 
 Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件通过 `EventSink` 端口回调，
@@ -93,9 +94,12 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 - **SFTP 路径直达**：面包屑右侧按钮切换成输入框，回车直接跳到任意绝对路径，支持相对路径与 `.` / `..` 折叠；非法路径只报错，不清空当前列表。
 - **首连尺寸准确**：连接前按终端容器算出真实行列随首包 PTY 申请一起下发，打开 `vim` / `htop` 不再先按 32 行画一次再跳。
 - **断线自动重连**：非主动断开时每 3 秒重试、最多 3 次，终端内逐次提示进度，连上即清零；重连前若无密码会从凭据库补取；主机密钥未知或变更属于安全事件，立即停止重连交由用户处理。
+- **端口转发（`-L` / `-D`）**：SFTP 工具栏的箭头按钮打开转发面板。本地转发把 `127.0.0.1:8080` 映射到远端视角的 `db:3306`，动态转发在本地开一个 SOCKS5 端口，浏览器/数据库客户端配上去就能访问远端内网。默认只绑 `127.0.0.1`，绑 `0.0.0.0` 会提示暴露风险；规则跑在 Rust 侧，断开连接时自动停掉、端口立即释放，重复开同一端口会明确报「已被占用」。
+- **经由代理 / 跳板机**：会话编辑里可指定连接途径 —— ① SOCKS5 前置代理（无认证）；② 跳板机（先登一台，再从它 `direct-tcpip` 到目标）。三者共用同一套握手、认证与 TOFU 校验，目标机指纹仍按它自己的 `known_hosts` 记录校验；跳板机密码不写进 `sessions.json`，勾「记住」后同一套系统凭据库存取。
+- **登录后自动执行**：可配置一段命令，连接成功后自动执行一次，典型用途是彩色提示符与 `ls` 别名；只影响当前会话，不改服务器文件。
 
 本版本**不含任何演示数据**：会话、文件列表、传输队列初始均为空，全部由真实操作产生。
 
 ## 尚未接入（对应 PRD）
 
-- ssh-agent 认证、跳板机、端口转发、断点续传、目录递归上传下载、拖拽传输、命令广播。
+- ssh-agent 认证、远程转发 `-R`、端口转发的规则持久化与开机自启、断点续传、目录递归上传下载、拖拽传输、命令广播。

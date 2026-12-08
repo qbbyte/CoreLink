@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * SFTP 面板：工具栏 + 路径条 + 目录列表 + 四类弹层（右键菜单 / 拖拽确认 / 覆盖确认 / 文本预览）。
+ * SFTP 面板：工具栏 + 路径条 + 目录列表 + 五类弹层（右键菜单 / 拖拽确认 / 覆盖确认 / 文本预览 / 端口转发）。
  *
  * 只做装配与状态汇总，具体逻辑在 sftp/ 下：
  *   usePathBar.ts     面包屑与路径直达
@@ -12,6 +12,7 @@
 
 import { computed, ref } from "vue";
 import { refreshDir, resolveUpload, store } from "../store";
+import ForwardDialog from "./sftp/ForwardDialog.vue";
 import SftpConflictDialog from "./sftp/SftpConflictDialog.vue";
 import SftpContextMenu from "./sftp/SftpContextMenu.vue";
 import SftpDropConfirm from "./sftp/SftpDropConfirm.vue";
@@ -58,6 +59,7 @@ const editingValue = computed<EditingState>(
   <aside ref="rootRef" class="panel sftp">
     <SftpToolbar
       :ready="ready"
+      :connected="connected"
       :has-selection="!!selectedEntry"
       @upload="doUpload"
       @download="doDownload"
@@ -65,6 +67,7 @@ const editingValue = computed<EditingState>(
       @rename="startRename"
       @remove="doDelete"
       @refresh="refreshDir"
+      @tunnel="store.forwardOpen = true"
     />
 
     <template v-if="ready">
@@ -122,5 +125,8 @@ const editingValue = computed<EditingState>(
 
     <!-- 文本预览：双击文件或右键「查看内容」打开，只读 -->
     <SftpPreviewDialog v-if="store.sftp.preview || store.sftp.previewLoading" />
+
+    <!-- 端口转发：本地 -L 与动态 -D，规则跑在 Rust 侧 -->
+    <ForwardDialog v-if="store.forwardOpen" />
   </aside>
 </template>

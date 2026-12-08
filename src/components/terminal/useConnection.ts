@@ -26,7 +26,7 @@ import {
   store,
   syncSftp,
 } from "../../store";
-import type { ErrorPayload } from "../../types";
+import type { ErrorPayload, ProxyConfig } from "../../types";
 import { b64ToBytes } from "../../utils/bytes";
 import { forgetHost, ptyInput, sshConnect, sshDisconnect } from "../../api/ssh";
 
@@ -133,8 +133,13 @@ export function useConnection(opts: {
     });
     unlistenExit = await listen<{ id: string }>("pty:exit", (e) => {
       if (e.payload.id !== opts.sessionId.value) return;
+      const deadId = opts.sessionId.value;
       opts.sessionId.value = "";
       clearTabSession(opts.tabId);
+      // 通道关闭后 Rust 侧不会自己摘会话，这里补一刀：
+      // 顺带把该会话的端口转发停掉，不然本地端口会一直被占着
+      resetSftp();
+      void sshDisconnect(deadId).catch(() => {});
       if (unmounted || manualClose) {
         opts.term.value?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
         return;
@@ -142,6 +147,23 @@ export function useConnection(opts: {
       // 非用户主动断开（网络抖动、服务器踢人、超时）才走自动重连
       scheduleRetry("连接已断开");
     });
+  }
+
+  /**
+   * 跳板机密码不落 sessions.json：内存里没有就按跳板机自己的 host/port/user
+   * 去系统凭据库取一次，取不到就让后端报认证失败。
+   */
+  async function resolveProxy(): Promise<ProxyConfig | null> {
+    const base = opts.meta.value?.proxy;
+    if (!base || base.kind === "direct") return base ?? null;
+    if (base.kind === "socks5") return base;
+    if (base.password || base.keyPath) return base;
+    const saved = await loadCredential({
+      host: base.host,
+      port: base.port,
+      user: base.user,
+    });
+    return saved ? { ...base, password: saved } : base;
   }
 
   async function connect(acceptFingerprint?: string, connOpts?: { auto?: boolean }) {
@@ -182,6 +204,7 @@ export function useConnection(opts: {
     }
 
     try {
+      const proxy = await resolveProxy();
       const res = await sshConnect({
         host: form.host,
         port: Number(form.port) || 22,
@@ -192,6 +215,7 @@ export function useConnection(opts: {
         acceptFingerprint: acceptFingerprint ?? null,
         cols: cols || undefined,
         rows: rows || undefined,
+        proxy,
       });
       opts.sessionId.value = res.session_id;
       setTabSession(opts.tabId, res.session_id, res.banner);
@@ -204,9 +228,6 @@ export function useConnection(opts: {
       if (opts.remember.value && opts.authType.value === "password" && form.password) {
         saveCredential(
           {
-            id: opts.tabId,
-            name: opts.meta.value?.name ?? "",
-            group: opts.meta.value?.group ?? "",
             host: form.host,
             port: Number(form.port) || 22,
             user: form.user,

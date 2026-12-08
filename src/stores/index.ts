@@ -8,6 +8,7 @@
  *   ui.ts         主题 / 字体 / 登录脚本
  *   session.ts    会话列表与标签
  *   sftp.ts       远端目录与上传下载
+ *   forward.ts    端口转发（-L / -D）
  *   transfer.ts   传输队列事件
  *   credential.ts 系统凭据库
  *   format.ts     数值格式化
@@ -19,13 +20,17 @@ export type { TabConn, TabMeta } from "./state";
 export * from "./ui";
 export * from "./session";
 export * from "./sftp";
+export * from "./forward";
 export * from "./transfer";
 export * from "./credential";
 export * from "./format";
 
 export type {
   ConnStatus,
+  ForwardKind,
+  ForwardRule,
   LocalFileInfo,
+  ProxyConfig,
   RemoteEntry,
   SessionMeta,
   TermFont,

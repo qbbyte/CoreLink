@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /**
- * SFTP 面板顶部工具条：上传 / 下载 / 新建 / 重命名 / 删除 / 刷新。
+ * SFTP 面板顶部工具条：上传 / 下载 / 新建 / 重命名 / 删除 / 刷新 / 端口转发。
  * 纯展示，可用状态由父组件算好传进来。
  */
 
 import {
   ArrowDownToLine,
+  ArrowRightLeft,
   ArrowUpToLine,
   FolderPlus,
   PencilLine,
@@ -15,6 +16,7 @@ import {
 
 defineProps<{
   ready: boolean;
+  connected: boolean;
   hasSelection: boolean;
 }>();
 
@@ -25,6 +27,7 @@ const emit = defineEmits<{
   rename: [];
   remove: [];
   refresh: [];
+  tunnel: [];
 }>();
 </script>
 
@@ -50,6 +53,15 @@ const emit = defineEmits<{
     </button>
     <button class="icon-btn" title="刷新" :disabled="!ready" @click="emit('refresh')">
       <RefreshCw :size="13" :stroke-width="1.5" />
+    </button>
+    <!-- 转发只依赖 SSH 连接，SFTP 不可用时也能开 -->
+    <button
+      class="icon-btn"
+      title="端口转发（-L / -D）"
+      :disabled="!connected"
+      @click="emit('tunnel')"
+    >
+      <ArrowRightLeft :size="13" :stroke-width="1.5" />
     </button>
   </div>
 </template>
