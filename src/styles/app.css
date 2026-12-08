@@ -187,6 +187,51 @@ body.is-row-resizing * {
   display: none;
 }
 
+/* ---------------- 窄窗：文件面板从第四列改为覆盖式浮层 ----------------
+   四列硬撑在 1100px 以下会把终端挤到放不下一行命令，这里让 SFTP 脱离网格，
+   需要时从右侧滑出，终端拿回整块宽度。入口在活动栏的「文件面板」图标。 */
+@media (max-width: 1100px) {
+  .grid-shell {
+    grid-template-columns: var(--w-activitybar) var(--w-side) minmax(0, 1fr) 0px;
+  }
+  .area-sftp {
+    /* 组件自己的 scoped `.sftp` 里写了 position: relative（给右键菜单定位），
+       特异性比这里高，必须 !important 才能脱出网格。
+       注意：绝对定位的 grid 子元素，包含块是它自己的 grid area（正好是
+       标题栏下到抽屉上沿那一行），所以 top/bottom 用 0 就铺满这一行。 */
+    position: absolute !important;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 86vw);
+    z-index: 26;
+    border-left: 1px solid var(--c-border-subtle);
+    box-shadow: -10px 0 28px rgba(28, 42, 66, 0.14);
+    transform: translateX(100%);
+    transition: transform var(--dur-base) var(--ease);
+  }
+  .grid-shell[data-sftp="on"] .area-sftp {
+    transform: none;
+  }
+  .area-resizer-sftp {
+    display: none;
+  }
+}
+
+/* 只在窄窗浮层打开时出现 */
+.sftp-scrim {
+  display: none;
+  position: absolute;
+  inset: var(--h-titlebar) 0 var(--h-statusbar) 0;
+  z-index: 25;
+  background: rgba(28, 42, 66, 0.1);
+}
+@media (max-width: 1100px) {
+  .sftp-scrim {
+    display: block;
+  }
+}
+
 /* 面板统一外壳：贴边、无外边距、无圆角外露 */
 .panel {
   display: flex;

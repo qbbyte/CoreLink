@@ -105,6 +105,11 @@ export const store = reactive({
     drawerOpen: true,
     /** 抽屉当前显示哪一页 */
     drawerTab: "transfer" as "transfer" | "sys" | "ports",
+    /**
+     * 窄窗下文件面板是否展开。宽窗时 SFTP 常驻第四列，这个值不起作用，
+     * 由 CSS 媒体查询控制（<=1100px 才变成覆盖式浮层）。
+     */
+    sftpOpen: false,
     /** 递增即请求侧栏聚焦搜索框 */
     searchFocusTick: 0,
     /** 终端配色：只有终端区跟着变，其余 UI 始终浅色 */

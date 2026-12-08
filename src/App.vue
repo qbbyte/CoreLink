@@ -21,8 +21,11 @@ const { dragging: sideDragging } = useResizer(sideHandle, {
   axis: "x",
   cssVar: "--w-side",
   min: 180,
-  max: () =>
-    Math.max(240, Math.min(440, window.innerWidth - 48 - paneWidth(".area-sftp") - 380)),
+  max: () => {
+    // 窄窗下文件面板是浮层，不占列，别把它算进上限
+    const sftp = window.innerWidth <= 1100 ? 0 : paneWidth(".area-sftp");
+    return Math.max(240, Math.min(440, window.innerWidth - 48 - sftp - 380));
+  },
   key: "side",
 });
 
@@ -46,6 +49,14 @@ const { dragging: drawerDragging } = useResizer(drawerHandle, {
 });
 
 function onKeydown(e: KeyboardEvent) {
+  // Esc 只用来收起窄窗的文件浮层；没开浮层时不拦，留给终端里的 vim 之类
+  if (e.key === "Escape") {
+    if (store.ui.sftpOpen) {
+      e.preventDefault();
+      store.ui.sftpOpen = false;
+    }
+    return;
+  }
   if (!(e.ctrlKey || e.metaKey)) return;
   const k = e.key.toLowerCase();
   if (k === "t") {
@@ -78,7 +89,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 
 <template>
   <div class="app-backdrop">
-    <div class="grid-shell" :data-drawer="store.ui.drawerOpen ? 'on' : 'off'">
+    <div
+      class="grid-shell"
+      :data-drawer="store.ui.drawerOpen ? 'on' : 'off'"
+      :data-sftp="store.ui.sftpOpen ? 'on' : 'off'"
+    >
       <TitleBar class="area-title" />
       <ActivityBar class="area-act" />
       <SessionSidebar class="area-side" />
@@ -86,6 +101,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       <SftpPane class="area-sftp" />
       <DrawerShell class="area-drawer" />
       <StatusBar class="area-status" />
+
+      <!-- 窄窗文件浮层：点空白处收起 -->
+      <div
+        v-if="store.ui.sftpOpen"
+        class="sftp-scrim"
+        @click="store.ui.sftpOpen = false"
+      ></div>
 
       <!-- 三个分隔条：绝对定位压在网格线上，不参与网格分布 -->
       <div

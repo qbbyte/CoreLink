@@ -1,18 +1,29 @@
 <script setup lang="ts">
 import { ref, markRaw } from "vue";
-import { Server, ArrowDownUp, Gauge, Settings } from "lucide-vue-next";
+import { Server, ArrowDownUp, Gauge, Settings, FolderTree } from "lucide-vue-next";
 import { store } from "../store";
 
 const active = ref("sessions");
 
 const items = [
   { key: "sessions", label: "会话", icon: markRaw(Server) },
+  // 只在窄窗出现：宽窗时文件面板常驻第四列，不需要入口
+  { key: "files", label: "文件面板", icon: markRaw(FolderTree), narrow: true },
   { key: "transfer", label: "传输队列", icon: markRaw(ArrowDownUp) },
   { key: "sys", label: "资源监控", icon: markRaw(Gauge) },
   { key: "settings", label: "设置与信息", icon: markRaw(Settings) },
 ];
 
+function isActive(key: string) {
+  if (key === "files") return store.ui.sftpOpen;
+  return active.value === key;
+}
+
 function act(key: string) {
+  if (key === "files") {
+    store.ui.sftpOpen = !store.ui.sftpOpen;
+    return;
+  }
   active.value = key;
   if (key === "sessions") {
     store.ui.searchFocusTick++;
@@ -37,7 +48,8 @@ function act(key: string) {
       :key="it.key"
       class="act-btn"
       :class="{
-        'act-active': active === it.key,
+        'narrow-only': it.narrow,
+        'act-active': isActive(it.key),
         'act-dim':
           (it.key === 'transfer' || it.key === 'sys') && !store.ui.drawerOpen,
       }"
@@ -77,5 +89,15 @@ function act(key: string) {
 }
 .act-dim {
   color: var(--c-text-disabled);
+}
+
+/* 宽窗隐藏，窄窗（文件面板改成浮层）才需要这个入口 */
+.narrow-only {
+  display: none;
+}
+@media (max-width: 1100px) {
+  .narrow-only {
+    display: flex;
+  }
 }
 </style>
