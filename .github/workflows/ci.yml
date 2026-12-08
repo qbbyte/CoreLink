@@ -46,7 +46,9 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-      - uses: dtolnay/rust-toolchain@stable
+      # 固定到本地开发用的同一个版本：clippy 的 pedantic 每升一版都可能新增 lint，
+      # 配合 -D warnings 会让「代码没改」的 PR 突然变红。升级 Rust 是显式动作。
+      - uses: dtolnay/rust-toolchain@1.96.0
         with:
           components: clippy
 
