@@ -8,7 +8,10 @@
  * 由 main.ts 引入。
  */
 
-.pane {
+/* `.pane` 是全局类名，只有工作区里的终端面板该被铺满。
+   不加祖先限定的话，别的组件一旦同名就会 position: absolute + inset: 0
+   把整个界面盖住（抽屉内容区踩过这个坑）。 */
+.area-work .pane {
   position: absolute;
   inset: 0;
   display: flex;

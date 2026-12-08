@@ -52,9 +52,9 @@ const running = computed(
       </button>
     </div>
 
-    <TransferDrawer v-if="tab === 'transfer'" class="pane" embedded />
-    <SysPanel v-else-if="tab === 'sys'" class="pane" />
-    <PortPanel v-else class="pane" />
+    <TransferDrawer v-if="tab === 'transfer'" class="dcell" embedded />
+    <SysPanel v-else-if="tab === 'sys'" class="dcell" />
+    <PortPanel v-else class="dcell" />
   </section>
 </template>
 
@@ -122,8 +122,10 @@ const running = computed(
   color: var(--c-text-primary);
 }
 
-/* 两页共用同一块内容区，高度撑满、内部各自滚动 */
-.pane {
+/* 三页共用同一块内容区，高度撑满、内部各自滚动。
+   类名不能叫 .pane —— 那是终端面板的命名空间，terminal.css 给它挂了
+   position: absolute; inset: 0，塞进抽屉会把整个界面盖住。 */
+.dcell {
   flex: 1 1 auto;
   min-height: 0;
 }
