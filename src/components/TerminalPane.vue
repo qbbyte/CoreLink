@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { Plug } from "lucide-vue-next";
+import { Plug, Plus } from "lucide-vue-next";
 import TerminalView from "./TerminalView.vue";
 import { store } from "../store";
 
 const tabs = computed(() => store.tabs);
+
+function newSession() {
+  store.ui.editing = null;
+  store.ui.newSessionOpen = true;
+}
 </script>
 
 <template>
@@ -23,7 +28,12 @@ const tabs = computed(() => store.tabs);
       <div class="empty-card">
         <Plug :size="20" :stroke-width="1.5" class="empty-icon" />
         <p class="empty-title">还没有打开会话</p>
-        <p class="empty-note">在左侧单击一个会话即可打开标签，再填密码连接。</p>
+        <p class="empty-note">在左侧点一个会话打开标签，再填密码连接；也可以用快捷键。</p>
+        <button class="empty-cta" @click="newSession">
+          <Plus :size="13" :stroke-width="1.5" />
+          新建会话
+          <kbd>Ctrl T</kbd>
+        </button>
       </div>
     </div>
   </section>
@@ -63,5 +73,32 @@ const tabs = computed(() => store.tabs);
 .empty-note {
   margin: 0;
   font-size: var(--fs-11);
+}
+
+/* 空态里直接给入口：新手不会先去找左边那一列小字 */
+.empty-cta {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  margin-top: 14px;
+  padding: 0 10px 0 12px;
+  border-radius: var(--r-sm);
+  background: var(--c-accent);
+  color: #fff;
+  font-size: var(--fs-12);
+  transition: background var(--dur-fast) var(--ease);
+}
+.empty-cta:hover {
+  background: var(--c-accent-hover);
+}
+.empty-cta kbd {
+  font: inherit;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  background: rgba(255, 255, 255, 0.22);
+  letter-spacing: 0.02em;
 }
 </style>

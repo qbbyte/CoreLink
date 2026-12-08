@@ -47,6 +47,7 @@ const emit = defineEmits<{
     <button class="icon-btn" title="下载所选" :disabled="!ready || !hasSelection" @click="emit('download')">
       <ArrowDownToLine :size="13" :stroke-width="1.5" />
     </button>
+    <span class="tb-sep"></span>
     <button class="icon-btn" title="新建文件夹" :disabled="!ready" @click="emit('mkdir')">
       <FolderPlus :size="13" :stroke-width="1.5" />
     </button>
@@ -56,6 +57,7 @@ const emit = defineEmits<{
     <button class="icon-btn" title="删除" :disabled="!ready || !hasSelection" @click="emit('remove')">
       <Trash2 :size="13" :stroke-width="1.5" />
     </button>
+    <span class="tb-sep"></span>
     <button class="icon-btn" title="刷新" :disabled="!ready" @click="emit('refresh')">
       <RefreshCw :size="13" :stroke-width="1.5" />
     </button>
@@ -70,3 +72,14 @@ const emit = defineEmits<{
     </button>
   </div>
 </template>
+
+<style scoped>
+/* 八个小图标排成一排时全靠辨认，加两条细分隔线分成「传输 / 文件操作 / 导航」三组 */
+.tb-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--c-border-subtle);
+}
+</style>

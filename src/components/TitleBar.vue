@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Plus, X, Minus, Square } from "lucide-vue-next";
 import { store, closeTab, selectTab } from "../store";
@@ -21,6 +22,30 @@ async function toggleMax() {
 async function closeWin() {
   await win?.close();
 }
+
+const tabsRef = ref<HTMLElement | null>(null);
+
+/**
+ * 标签多了以后横向溢出，原来 overflow: hidden 会直接把后面的标签吃掉，
+ * 没有滚动也没有下拉，用户根本不知道还开着几个。这里改成可横向滚动。
+ */
+function onTabsWheel(e: WheelEvent) {
+  const el = tabsRef.value;
+  if (!el || el.scrollWidth <= el.clientWidth || !e.deltaY) return;
+  el.scrollLeft += e.deltaY;
+  e.preventDefault();
+}
+
+/** 切换标签时把它滚进视野，否则新开的标签落在裁切线外面看不见 */
+watch(
+  () => store.activeTab,
+  async () => {
+    await nextTick();
+    tabsRef.value
+      ?.querySelector(".tab-active")
+      ?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
+  }
+);
 </script>
 
 <template>
@@ -30,7 +55,7 @@ async function closeWin() {
       <span class="brand-name" data-tauri-drag-region>coreLink</span>
     </div>
 
-    <nav class="tabs">
+    <nav ref="tabsRef" class="tabs" @wheel="onTabsWheel">
       <div
         v-for="t in store.tabs"
         :key="t.id"
@@ -44,10 +69,12 @@ async function closeWin() {
           <X :size="11" :stroke-width="1.5" />
         </button>
       </div>
-      <button class="tab-add" title="新建会话（Ctrl+T）" @click="newSession">
-        <Plus :size="13" :stroke-width="1.5" />
-      </button>
     </nav>
+
+    <!-- 放在滚动区外面：标签滚走时「+」不能跟着滚出去 -->
+    <button class="tab-add" title="新建会话（Ctrl+T）" @click="newSession">
+      <Plus :size="13" :stroke-width="1.5" />
+    </button>
 
     <div class="spacer" data-tauri-drag-region></div>
 
@@ -105,7 +132,13 @@ async function closeWin() {
   height: 100%;
   min-width: 0;
   flex: 0 1 auto;
-  overflow: hidden;
+  /* 标签溢出时横向滚动（滚轮也能滚），不再直接裁掉 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .tab {
@@ -171,6 +204,7 @@ async function closeWin() {
   align-items: center;
   justify-content: center;
   align-self: flex-end;
+  flex: 0 0 auto;
   width: 28px;
   height: 28px;
   margin-left: 4px;
