@@ -25,9 +25,9 @@ async function closeWin() {
 
 <template>
   <header class="title-bar glass-bar">
-    <div class="brand">
+    <div class="brand" data-tauri-drag-region>
       <span class="logo" aria-hidden="true"></span>
-      <span class="brand-name">coreLink</span>
+      <span class="brand-name" data-tauri-drag-region>coreLink</span>
     </div>
 
     <nav class="tabs">
@@ -70,38 +70,42 @@ async function closeWin() {
   display: flex;
   align-items: center;
   height: var(--h-titlebar);
-  padding-left: var(--s-3);
-  border-bottom: 1px solid var(--glass-border);
+  padding-left: 16px;
+  /* 用 inset 描边代替 border-bottom：激活标签的白底能盖住它，与内容区连成一体 */
+  box-shadow: inset 0 -1px 0 var(--glass-border);
   overflow: hidden;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-right: var(--s-3);
+  gap: 7px;
+  padding-right: 14px;
   flex: 0 0 auto;
 }
 .logo {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  background: var(--c-accent);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: linear-gradient(155deg, #5b8bff 0%, var(--c-accent) 55%, #1f57d8 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 2px rgba(47, 107, 255, 0.3);
 }
 .brand-name {
   font-size: var(--fs-12);
   font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--c-text-secondary);
+  letter-spacing: 0.04em;
+  color: var(--c-text-primary);
 }
 
+/* 贴底标签：顶部圆角贴着标题栏下沿，激活时与内容面板同色 */
 .tabs {
   display: flex;
-  align-items: stretch;
+  align-items: flex-end;
+  gap: 2px;
   height: 100%;
-  overflow: hidden;
+  min-width: 0;
   flex: 0 1 auto;
+  overflow: hidden;
 }
 
 .tab {
@@ -109,28 +113,33 @@ async function closeWin() {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 100%;
-  padding: 0 var(--s-2) 0 var(--s-3);
-  min-width: 120px;
-  max-width: 200px;
-  border-right: 1px solid var(--c-border-subtle);
+  height: 28px;
+  padding: 0 6px 0 10px;
+  min-width: 104px;
+  max-width: 190px;
+  border-radius: 6px 6px 0 0;
   color: var(--c-text-secondary);
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .tab:hover {
-  background: var(--c-bg-hover);
+  background: rgba(28, 42, 66, 0.045);
+  color: var(--c-text-primary);
 }
 .tab-active {
   background: var(--c-bg-surface);
   color: var(--c-text-primary);
+  /* 只画上、左、右三边，底部留空才能和下方内容区无缝相接 */
+  box-shadow: inset 0 1px 0 var(--glass-border), inset 1px 0 0 var(--glass-border),
+    inset -1px 0 0 var(--glass-border);
 }
 .tab-active::before {
   content: "";
   position: absolute;
-  left: 0;
   top: 0;
-  bottom: 0;
-  width: 2px;
+  left: 10px;
+  width: 14px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
   background: var(--c-accent);
 }
 .tab-name {
@@ -146,7 +155,7 @@ async function closeWin() {
   border-radius: var(--r-xs);
   color: var(--c-text-tertiary);
   opacity: 0;
-  transition: opacity var(--dur-fast);
+  transition: opacity var(--dur-fast), background var(--dur-fast);
 }
 .tab:hover .tab-close,
 .tab-active .tab-close {
@@ -161,12 +170,16 @@ async function closeWin() {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
+  align-self: flex-end;
+  width: 28px;
+  height: 28px;
+  margin-left: 4px;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
   color: var(--c-text-tertiary);
-  border-right: 1px solid var(--c-border-subtle);
+  transition: background var(--dur-fast), color var(--dur-fast);
 }
 .tab-add:hover {
-  background: var(--c-bg-hover);
+  background: rgba(28, 42, 66, 0.06);
   color: var(--c-text-primary);
 }
 
@@ -182,15 +195,15 @@ async function closeWin() {
   flex: 0 0 auto;
 }
 .win-btn {
-  width: 44px;
+  width: 46px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--c-text-secondary);
-  transition: background var(--dur-fast);
+  color: var(--c-text-tertiary);
+  transition: background var(--dur-fast), color var(--dur-fast);
 }
 .win-btn:hover {
-  background: var(--c-bg-hover);
+  background: rgba(28, 36, 48, 0.06);
   color: var(--c-text-primary);
 }
 .win-close:hover {
