@@ -46,9 +46,9 @@ const toneClass = computed(() => {
 </script>
 
 <template>
-  <div class="ring" :class="toneClass" :style="{ '--ring-base': `${size}px` }">
+  <div class="gauge" :class="toneClass" :style="{ '--ring-base': `${size}px` }">
     <svg
-      class="ring-svg"
+      class="gauge-svg"
       :viewBox="`0 0 ${size} ${size}`"
       role="img"
       :aria-label="`${display}%`"
@@ -77,7 +77,9 @@ const toneClass = computed(() => {
 </template>
 
 <style scoped>
-.ring {
+/* 类名不能叫 .ring：UnoCSS presetUno 里 `ring` 是 box-shadow 工具类，
+   命中后每个环外面都会多出一圈淡蓝方框。 */
+.gauge {
   position: relative;
   display: grid;
   place-items: center;
@@ -86,7 +88,7 @@ const toneClass = computed(() => {
   height: var(--ring-size, var(--ring-base));
 }
 
-.ring-svg {
+.gauge-svg {
   display: block;
   width: 100%;
   height: 100%;
@@ -94,7 +96,7 @@ const toneClass = computed(() => {
   transform: rotate(-90deg);
 }
 
-.ring circle {
+.gauge circle {
   fill: none;
 }
 
