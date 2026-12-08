@@ -8,9 +8,12 @@ import {
   setTermFont,
   setLoginScript,
   setLoginClear,
+  pushToActiveSession,
+  oneLineScript,
   FONT_CHOICES,
   COLOR_PS1_SCRIPT,
   BT_PS1_SCRIPT,
+  DEFAULT_PS1_SCRIPT,
 } from "../store";
 
 const sessionsPath = ref("—");
@@ -26,12 +29,16 @@ async function clearCreds() {
   setTimeout(() => (cleared.value = false), 1500);
 }
 
-function fillPs1() {
-  setLoginScript(COLOR_PS1_SCRIPT);
+/** 点模板就立刻打到当前会话，否则用户会以为没生效（脚本本来只在连接时跑一次） */
+async function useTemplate(script: string) {
+  setLoginScript(script);
+  await pushToActiveSession(oneLineScript(script));
 }
 
-function fillBtPs1() {
-  setLoginScript(BT_PS1_SCRIPT);
+/** 恢复服务器原生提示符：清掉自定义脚本，并把当前会话的 PS1 还原 */
+async function resetPs1() {
+  setLoginScript("");
+  await pushToActiveSession(DEFAULT_PS1_SCRIPT);
 }
 
 watch(
@@ -120,16 +127,16 @@ function close() {
         ></textarea>
 
         <div class="row-actions">
-          <button class="text-btn" @click="fillBtPs1">
+          <button class="text-btn" @click="useTemplate(BT_PS1_SCRIPT)">
             <Wand2 :size="12" :stroke-width="1.5" />
             宝塔风格
           </button>
-          <button class="text-btn" @click="fillPs1">
+          <button class="text-btn" @click="useTemplate(COLOR_PS1_SCRIPT)">
             <Wand2 :size="12" :stroke-width="1.5" />
             冒号风格
           </button>
-          <button class="text-btn" :disabled="!store.ui.loginScript" @click="setLoginScript('')">
-            清空
+          <button class="text-btn" :disabled="!store.ui.loginScript" @click="resetPs1">
+            恢复默认
           </button>
         </div>
 

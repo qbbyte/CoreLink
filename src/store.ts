@@ -210,8 +210,22 @@ function readLoginClear(): boolean {
   }
 }
 
-export function setLoginClear(on: boolean) {
-  store.ui.loginScriptClear = on;
+/** 把一段命令立刻送进当前活动会话（改模板后立刻能看到效果，不必重连） */
+export async function pushToActiveSession(text: string) {
+  const id = store.conn.sessionId;
+  if (!id || !text) return false;
+  try {
+    await invoke("pty_input", { id, data: text + "\n" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 服务器原生提示符（CentOS 默认样式），用于撤销自定义 PS1 */
+export const DEFAULT_PS1_SCRIPT = "export PS1='[\\u@\\h \\W]\\$ '";
+
+export function setLoginClear(on: boolean) {  store.ui.loginScriptClear = on;
   try {
     localStorage.setItem("corelink.loginScriptClear", on ? "1" : "0");
   } catch {
