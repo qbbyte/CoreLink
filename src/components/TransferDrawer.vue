@@ -3,6 +3,9 @@ import { ref, computed } from "vue";
 import { ArrowUp, ArrowDown, X, Inbox } from "lucide-vue-next";
 import { store, fmtSize, fmtSpeed, cancelTransfer, clearFinished } from "../store";
 
+/** 由 DrawerShell 托管时隐藏标题行，标题与页签已经在壳上 */
+defineProps<{ embedded?: boolean }>();
+
 const filter = ref<"all" | "running" | "done">("all");
 
 const list = computed(() => {
@@ -37,11 +40,13 @@ function cancelAll() {
 </script>
 
 <template>
-  <section class="panel drawer">
+  <section class="panel">
     <div class="panel-toolbar">
-      <span class="panel-title">传输队列</span>
-      <span v-if="runningCount" class="badge tabular">{{ runningCount }}</span>
-      <div class="segs">
+      <template v-if="!embedded">
+        <span class="panel-title">传输队列</span>
+        <span v-if="runningCount" class="badge tabular">{{ runningCount }}</span>
+      </template>
+      <div class="segs" :class="{ 'segs-flush': embedded }">
         <button class="seg" :class="{ 'seg-on': filter === 'all' }" @click="filter = 'all'">全部</button>
         <button class="seg" :class="{ 'seg-on': filter === 'running' }" @click="filter = 'running'">进行中</button>
         <button class="seg" :class="{ 'seg-on': filter === 'done' }" @click="filter = 'done'">已完成</button>
@@ -96,10 +101,6 @@ function cancelAll() {
 </template>
 
 <style scoped>
-.drawer {
-  border-top: 1px solid var(--c-border-subtle);
-  border-left: 1px solid var(--c-border-subtle);
-}
 .badge {
   height: 16px;
   min-width: 16px;
@@ -116,6 +117,10 @@ function cancelAll() {
   display: flex;
   gap: 2px;
   margin-left: var(--s-2);
+}
+/* 壳上已经有页签，筛选段直接贴左边即可 */
+.segs-flush {
+  margin-left: 0;
 }
 .seg {
   height: 22px;

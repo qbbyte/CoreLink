@@ -11,6 +11,7 @@ import type { ConnStatus, SessionMeta } from "../types";
 import { deleteCredential } from "./credential";
 import { resetSftp, syncSftp } from "./sftp";
 import { store } from "./state";
+import { clearSysStats } from "./sysmon";
 
 // ---------------------------------------------------------------- 列表
 
@@ -106,6 +107,8 @@ export function selectTab(id: string) {
   store.activeId = id;
   syncActiveConn();
   syncSftp();
+  // 换了一台机器，资源读数必须先清掉，不能拿旧值冒充新会话
+  clearSysStats();
 }
 
 export function closeTab(id: string) {

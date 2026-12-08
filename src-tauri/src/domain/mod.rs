@@ -7,3 +7,4 @@ pub mod creds;
 pub mod localfs;
 pub mod sessions;
 pub mod ssh;
+pub mod sysmon;

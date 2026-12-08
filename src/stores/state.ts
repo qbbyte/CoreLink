@@ -13,6 +13,7 @@ import type {
   ForwardRule,
   RemoteEntry,
   SessionMeta,
+  SysStats,
   TermFont,
   TermTheme,
   TransferTask,
@@ -78,11 +79,22 @@ export const store = reactive({
   /** 转发面板是否打开 */
   forwardOpen: false,
 
+  /**
+   * 资源监控。只在抽屉的资源页可见时轮询，`stats` 保留最后一次读数，
+   * 因此面板关掉后状态栏还能显示上一次的 CPU / 内存占比。
+   */
+  sys: {
+    stats: null as SysStats | null,
+    error: "",
+  },
+
   ui: {
     newSessionOpen: false,
     editing: null as SessionMeta | null,
     settingsOpen: false,
     drawerOpen: true,
+    /** 抽屉当前显示哪一页 */
+    drawerTab: "transfer" as "transfer" | "sys",
     /** 递增即请求侧栏聚焦搜索框 */
     searchFocusTick: 0,
     /** 终端配色：只有终端区跟着变，其余 UI 始终浅色 */

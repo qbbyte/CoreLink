@@ -16,3 +16,4 @@ pub mod local_fs;
 pub mod session;
 pub mod sftp;
 pub mod ssh;
+pub mod sysmon;

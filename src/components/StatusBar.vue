@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { store, fmtSpeed } from "../store";
+import { store, fmtSpeed, openSysPanel } from "../store";
 
 const label = computed(() => {
   switch (store.conn.status) {
@@ -47,6 +47,17 @@ const sftpLabel = computed(() => {
       return "SFTP —";
   }
 });
+
+/**
+ * 状态栏只做"缩略"：看过一次资源面板后留下最后一次读数，
+ * 不为了这两个数字额外开采样。点它直接跳到资源页。
+ */
+const sysHint = computed(() => {
+  const s = store.sys.stats;
+  if (!s || !s.supported) return "";
+  const mem = s.memTotal ? Math.round((s.memUsed / s.memTotal) * 100) : 0;
+  return `CPU ${Math.round(s.cpuPct)}% · MEM ${mem}%`;
+});
 </script>
 
 <template>
@@ -65,6 +76,12 @@ const sftpLabel = computed(() => {
     <span class="item">{{ store.conn.status === "online" ? store.conn.term : "—" }}</span>
     <span class="sep"></span>
     <span class="item tabular">{{ speed }}</span>
+    <span v-if="sysHint" class="sys-wrap">
+      <span class="sep"></span>
+      <button class="item sys-hint tabular" title="打开资源监控" @click="openSysPanel()">
+        {{ sysHint }}
+      </button>
+    </span>
   </footer>
 </template>
 
@@ -95,5 +112,30 @@ const sftpLabel = computed(() => {
 }
 .grow {
   flex: 1 1 auto;
+}
+
+.sys-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.sys-hint {
+  padding: 0 4px;
+  height: 16px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.sys-hint:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-accent);
+}
+
+/* 窄窗优先级：先牺牲这条缩略指标，它随时能点抽屉里的资源页看 */
+@media (max-width: 1080px) {
+  .sys-wrap {
+    display: none;
+  }
 }
 </style>

@@ -21,18 +21,22 @@ export * from "./ui";
 export * from "./session";
 export * from "./sftp";
 export * from "./forward";
+export * from "./sysmon";
 export * from "./transfer";
 export * from "./credential";
 export * from "./format";
 
 export type {
   ConnStatus,
+  DiskStat,
   ForwardKind,
   ForwardRule,
   LocalFileInfo,
+  ProcStat,
   ProxyConfig,
   RemoteEntry,
   SessionMeta,
+  SysStats,
   TermFont,
   TermTheme,
   TransferTask,

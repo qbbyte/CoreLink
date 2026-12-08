@@ -205,3 +205,44 @@ export interface ErrorPayload {
   keyType?: string;
   storedFingerprint?: string;
 }
+
+/** 单个挂载点的占用，单位字节。 */
+export interface DiskStat {
+  mount: string;
+  total: number;
+  used: number;
+}
+
+/** 顶层进程；`cpu` / `mem` 是 `ps` 给的原值（百分比，一位小数）。 */
+export interface ProcStat {
+  pid: number;
+  name: string;
+  cpu: number;
+  mem: number;
+}
+
+/**
+ * `sysmon_snapshot` 的返回值。
+ *
+ * 全部都来自远端 `/proc` 的真实读数；`supported` 为 false 表示这台主机
+ * 不是 Linux（或没有 `/proc`），此时其余字段没有意义。
+ */
+export interface SysStats {
+  supported: boolean;
+  reason: string;
+  uptimeSecs: number;
+  /** 1 / 5 / 15 分钟平均负载 */
+  load: [number, number, number];
+  /** CPU 占用百分比 0–100 */
+  cpuPct: number;
+  cores: number;
+  memTotal: number;
+  memUsed: number;
+  swapTotal: number;
+  swapUsed: number;
+  disks: DiskStat[];
+  /** 网卡收发速率，字节/秒；首次采样为 0 */
+  netRx: number;
+  netTx: number;
+  procs: ProcStat[];
+}

@@ -20,6 +20,7 @@ import {
   loadCredential,
   oneLineScript,
   resetSftp,
+  resetSysmon,
   saveCredential,
   setTabSession,
   setTabStatus,
@@ -139,6 +140,7 @@ export function useConnection(opts: {
       // 通道关闭后 Rust 侧不会自己摘会话，这里补一刀：
       // 顺带把该会话的端口转发停掉，不然本地端口会一直被占着
       resetSftp();
+      resetSysmon();
       void sshDisconnect(deadId).catch(() => {});
       if (unmounted || manualClose) {
         opts.term.value?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
@@ -337,7 +339,10 @@ export function useConnection(opts: {
     unlistenData?.();
     unlistenExit?.();
     opts.sessionId.value = "";
-    if (store.activeTab === opts.tabId) resetSftp();
+    if (store.activeTab === opts.tabId) {
+      resetSftp();
+      resetSysmon();
+    }
   });
 
   return { busy, pendingKey, mismatch, connect, disconnect, trustAndConnect, forgetAndRetry };

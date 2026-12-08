@@ -22,6 +22,8 @@ use crate::config::{
 use crate::events::{EventSink, PtyData, PtyExit};
 use crate::error::{AppError, AppResult};
 
+use super::sysmon::Prev;
+
 // ---------------------------------------------------------------- 主机密钥校验
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -182,6 +184,8 @@ pub struct SshState {
     pub(crate) sftp: Mutex<HashMap<String, sftp::Slot>>,
     /// 端口转发：外层 key 是会话 id，内层是转发 id
     pub(crate) forwards: Mutex<HashMap<String, HashMap<String, forward::ForwardEntry>>>,
+    /// 资源监控的上次样本：CPU 与网卡是累计量，要靠前后两次做差才能得到占比与速率
+    pub(crate) sysmon: Mutex<HashMap<String, Prev>>,
     known_path: PathBuf,
 }
 
@@ -197,6 +201,7 @@ impl Default for SshState {
             sessions: Mutex::new(HashMap::new()),
             sftp: Mutex::new(HashMap::new()),
             forwards: Mutex::new(HashMap::new()),
+            sysmon: Mutex::new(HashMap::new()),
             known_path: known_hosts::default_path(),
         }
     }
@@ -294,6 +299,23 @@ impl SshState {
                     entry.stop();
                 }
             }
+        }
+    }
+
+    /// 取走上次的采样样本：取出即清空，两次采样自然串行，区间不会算重。
+    pub(crate) fn take_prev_sample(&self, session_id: &str) -> Option<Prev> {
+        self.sysmon.lock().ok()?.remove(session_id)
+    }
+
+    pub(crate) fn set_prev_sample(&self, session_id: &str, prev: Prev) {
+        if let Ok(mut map) = self.sysmon.lock() {
+            map.insert(session_id.to_string(), prev);
+        }
+    }
+
+    pub(crate) fn drop_prev_sample(&self, session_id: &str) {
+        if let Ok(mut map) = self.sysmon.lock() {
+            map.remove(session_id);
         }
     }
 }
@@ -704,6 +726,8 @@ pub(crate) async fn disconnect(state: &SshState, id: &str) -> AppResult<()> {
     state.drop_sftp(id);
     // 会话没了，它开的转发也不该继续监听
     state.drop_forwards(id);
+    // 采样样本一并丢掉，重连后从零开始算
+    state.drop_prev_sample(id);
 
     if let Some(entry) = entry {
         let _ = entry.tx.send(Cmd::Close).await;

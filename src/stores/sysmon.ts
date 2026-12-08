@@ -1,0 +1,90 @@
+/**
+ * 资源监控：采样与轮询。
+ *
+ * 轮询只在资源面板可见时跑（由 `SysPanel` 挂载/卸载控制），面板一关就停，
+ * 远端那边不会持续 fork 进程。用链式 `setTimeout` 而不是 `setInterval`：
+ * 链路慢时下一个请求会等上一个回来，不会堆在一起。
+ */
+
+import { sysmonSnapshot } from "../api/sysmon";
+import { store } from "./state";
+
+/** 采样间隔：够看出抖动，又不至于让远端每秒跑一次 ps / df */
+const INTERVAL = 2000;
+
+let timer: number | null = null;
+/** 轮询开关，卸载时置 false 让链式循环自然结束 */
+let active = false;
+/** 上一次采样的会话 id，切标签时用来判断要不要先清空旧读数 */
+let lastId = "";
+
+async function sampleOnce() {
+  const id = store.conn.sessionId;
+
+  // 换了会话（切标签 / 重连），旧读数已经不属于这台机器
+  if (id !== lastId) {
+    store.sys.stats = null;
+    store.sys.error = "";
+    lastId = id;
+  }
+
+  if (!id) {
+    store.sys.stats = null;
+    return;
+  }
+
+  try {
+    store.sys.stats = await sysmonSnapshot(id);
+    store.sys.error = "";
+  } catch (e) {
+    // 断线瞬间采样必然失败，保留上一次读数比清空更有用
+    store.sys.error = e instanceof Error ? e.message : String(e);
+  }
+}
+
+async function loop() {
+  if (!active) return;
+  await sampleOnce();
+  if (!active) return;
+  timer = window.setTimeout(() => void loop(), INTERVAL);
+}
+
+/** 开始轮询：立即采一次，之后每 2 秒一次。 */
+export function startSampling() {
+  stopSampling();
+  active = true;
+  void loop();
+}
+
+export function stopSampling() {
+  active = false;
+  if (timer !== null) {
+    window.clearTimeout(timer);
+    timer = null;
+  }
+}
+
+/** 切标签时清掉上一台机器的读数，避免状态栏显示错机器的数字。不停轮询。 */
+export function clearSysStats() {
+  lastId = "";
+  store.sys.stats = null;
+  store.sys.error = "";
+}
+
+/** 会话断开时清空并停轮询，状态栏的迷你指标随之消失。 */
+export function resetSysmon() {
+  stopSampling();
+  clearSysStats();
+}
+
+/** 打开抽屉并切到资源页，供状态栏点击入口复用。 */
+export function openSysPanel() {
+  store.ui.drawerTab = "sys";
+  store.ui.drawerOpen = true;
+}
+
+/** 百分比取整用于展示，避免 12.34% 这种噪声。 */
+export function pctOf(used: number, total: number) {
+  if (!total) return 0;
+  return Math.min(100, Math.max(0, (used / total) * 100));
+}

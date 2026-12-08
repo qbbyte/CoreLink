@@ -5,7 +5,7 @@ import ActivityBar from "./components/ActivityBar.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
 import TerminalPane from "./components/TerminalPane.vue";
 import SftpPane from "./components/SftpPane.vue";
-import TransferDrawer from "./components/TransferDrawer.vue";
+import DrawerShell from "./components/DrawerShell.vue";
 import StatusBar from "./components/StatusBar.vue";
 import NewSessionDialog from "./components/NewSessionDialog.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
@@ -44,7 +44,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
       <SessionSidebar class="area-side" />
       <TerminalPane class="area-work" />
       <SftpPane class="area-sftp" />
-      <TransferDrawer class="area-drawer" />
+      <DrawerShell class="area-drawer" />
       <StatusBar class="area-status" />
     </div>
     <NewSessionDialog />
