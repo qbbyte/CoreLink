@@ -19,7 +19,6 @@ import {
   FolderOpen,
   LoaderCircle,
   CornerLeftUp,
-  CornerDownLeft,
   SquareTerminal,
   Copy,
   Download,
@@ -170,6 +169,13 @@ function startPathEdit() {
     pathInput.value?.focus();
     pathInput.value?.select();
   });
+}
+
+/** 路径条空白/斜杠处点击进入编辑；点在具体层级按钮上仍交给 listDir 跳级 */
+function onPathAreaClick(e: MouseEvent) {
+  const el = e.target as HTMLElement | null;
+  if (el?.closest(".crumb")) return;
+  startPathEdit();
 }
 
 /** 把用户输入整理成绝对路径：支持相对路径与 .. / . 折叠 */
@@ -421,15 +427,25 @@ function iconOf(e: { dir: boolean; name: string }) {
           @blur="commitPath"
         />
         <template v-else>
-          <div class="crumb-path" title="点击空白处输入或粘贴路径，回车跳转" @click.self="startPathEdit">
-            <template v-for="(c, i) in crumbs" :key="c.path">
-              <span v-if="i > 1" class="slash">/</span>
-              <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>
-            </template>
+          <div class="crumb-box">
+            <div
+              class="crumb-path"
+              title="点击空白处可输入或粘贴路径，回车跳转"
+              @click="onPathAreaClick"
+            >
+              <template v-for="(c, i) in crumbs" :key="c.path">
+                <span v-if="i > 1" class="slash">/</span>
+                <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>
+              </template>
+            </div>
+            <button
+              class="icon-btn jump"
+              title="输入或粘贴路径，回车跳转"
+              @click="startPathEdit"
+            >
+              <PencilLine :size="12" :stroke-width="1.5" />
+            </button>
           </div>
-          <button class="icon-btn jump" title="输入或粘贴路径后回车跳转" @click="startPathEdit">
-            <CornerDownLeft :size="12" :stroke-width="1.5" />
-          </button>
         </template>
       </div>
 
@@ -787,15 +803,32 @@ function iconOf(e: { dir: boolean; name: string }) {
   overflow: hidden;
   flex: 0 0 auto;
 }
-/* 跳转入口做成一枚小芯片，常驻可见——之前藏到 hover 里，用户根本发现不了 */
-.crumbs .jump {
-  width: 22px;
+/* 路径条整体做成地址栏的样子：浅底 + 描边，点空白即可编辑——之前只有一枚小图标，用户找不到入口 */
+.crumb-box {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
   height: 20px;
-  margin-left: auto;
-  flex: 0 0 auto;
+  padding: 0 2px 0 6px;
+  border: 1px solid transparent;
   border-radius: 5px;
   background: var(--c-bg-hover);
-  color: var(--c-text-secondary);
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+  cursor: text;
+}
+.crumb-box:hover {
+  background: var(--c-bg-surface);
+  border-color: var(--c-border-strong);
+}
+.crumbs .jump {
+  width: 20px;
+  height: 18px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  color: var(--c-text-disabled);
 }
 .crumbs .jump:hover {
   background: var(--c-accent-soft);
