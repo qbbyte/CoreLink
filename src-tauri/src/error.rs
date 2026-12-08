@@ -114,3 +114,40 @@ impl Serialize for AppError {
         map.end()
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serializes_kind_and_message() {
+        let v = serde_json::to_value(AppError::other("磁盘已满")).unwrap();
+        assert_eq!(v["kind"], "other");
+        assert_eq!(v["message"], "磁盘已满");
+    }
+
+    #[test]
+    fn serializes_host_key_unknown_fields() {
+        let v = serde_json::to_value(AppError::HostKeyUnknown {
+            host: "example.com".into(),
+            port: 22,
+            fingerprint: "SHA256:abc".into(),
+            key_type: "ssh-ed25519".into(),
+        })
+        .unwrap();
+        assert_eq!(v["kind"], "hostKeyUnknown");
+        assert_eq!(v["host"], "example.com");
+        assert_eq!(v["port"], 22);
+        assert_eq!(v["fingerprint"], "SHA256:abc");
+        assert_eq!(v["keyType"], "ssh-ed25519");
+        assert!(v["message"].as_str().unwrap().contains("example.com"));
+    }
+
+    #[test]
+    fn string_errors_fold_into_other() {
+        let e: AppError = format!("第 {} 行", 3).into();
+        assert_eq!(e.kind(), "other");
+        assert_eq!(e.to_string(), "第 3 行");
+    }
+}

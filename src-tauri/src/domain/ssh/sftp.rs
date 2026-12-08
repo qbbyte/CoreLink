@@ -10,14 +10,13 @@ use std::time::Instant;
 use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::ClientHandler;
 use super::SshState;
 use crate::config::{TRANSFER_CHUNK, TRANSFER_TICK};
 use crate::error::{AppError, AppResult};
-use crate::events::{self, TransferProgress};
+use crate::events::{EventSink, TransferProgress};
 
 /// 每个会话的 SFTP 通道状态，连接时即确定
 #[derive(Clone)]
@@ -229,10 +228,6 @@ pub(crate) async fn remove(
 
 // ---------------------------------------------------------------- 传输
 
-fn emit(app: &AppHandle, p: TransferProgress) {
-    let _ = app.emit(events::SFTP_PROGRESS, p);
-}
-
 fn register(tid: &str) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut m) = transfers().lock() {
@@ -278,7 +273,7 @@ pub(crate) async fn check_conflict(
 
 /// 上传本地文件到远端目录（同一批串行，单个任务一个进度条）。
 pub(crate) async fn upload(
-    app: &AppHandle,
+    sink: Arc<dyn EventSink>,
     state: &SshState,
     id: &str,
     local_paths: Vec<String>,
@@ -293,11 +288,11 @@ pub(crate) async fn upload(
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
-        let app = (*app).clone();
+        let sink = sink.clone();
         let remote_dir = remote_dir.clone();
         let name = base_name(&local);
 
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let path = PathBuf::from(&local);
             let total = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
             let remote = join_remote(&remote_dir, &name);
@@ -312,7 +307,7 @@ pub(crate) async fn upload(
                 status: "running".into(),
                 error: None,
             };
-            emit(&app, base.clone());
+            sink.transfer(base.clone());
 
             let result: AppResult<()> = async {
                 let mut src = tokio::fs::File::open(&path)
@@ -343,8 +338,7 @@ pub(crate) async fn upload(
                     done += n as u64;
                     if last.elapsed() >= TRANSFER_TICK {
                         last = Instant::now();
-                        emit(
-                            &app,
+                        sink.transfer(
                             TransferProgress {
                                 transferred: done,
                                 ..base.clone()
@@ -360,16 +354,14 @@ pub(crate) async fn upload(
             .await;
 
             match result {
-                Ok(()) => emit(
-                    &app,
+                Ok(()) => sink.transfer(
                     TransferProgress {
                         transferred: total,
                         status: "done".into(),
                         ..base
                     },
                 ),
-                Err(e) => emit(
-                    &app,
+                Err(e) => sink.transfer(
                     TransferProgress {
                         status: "failed".into(),
                         error: Some(e.to_string()),
@@ -386,7 +378,7 @@ pub(crate) async fn upload(
 
 /// 下载远端文件到本地目录。
 pub(crate) async fn download(
-    app: &AppHandle,
+    sink: Arc<dyn EventSink>,
     state: &SshState,
     id: &str,
     remote_paths: Vec<String>,
@@ -401,11 +393,11 @@ pub(crate) async fn download(
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
-        let app = (*app).clone();
+        let sink = sink.clone();
         let local_dir = local_dir.clone();
         let name = base_name(&remote);
 
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let target = PathBuf::from(&local_dir).join(&name);
 
             let size = match sftp.metadata(remote.as_str()).await {
@@ -423,7 +415,7 @@ pub(crate) async fn download(
                 status: "running".into(),
                 error: None,
             };
-            emit(&app, base.clone());
+            sink.transfer(base.clone());
 
             let result: AppResult<()> = async {
                 let mut src = sftp
@@ -454,8 +446,7 @@ pub(crate) async fn download(
                     done += n as u64;
                     if last.elapsed() >= TRANSFER_TICK {
                         last = Instant::now();
-                        emit(
-                            &app,
+                        sink.transfer(
                             TransferProgress {
                                 transferred: done,
                                 ..base.clone()
@@ -469,16 +460,14 @@ pub(crate) async fn download(
             .await;
 
             match result {
-                Ok(()) => emit(
-                    &app,
+                Ok(()) => sink.transfer(
                     TransferProgress {
                         transferred: size,
                         status: "done".into(),
                         ..base
                     },
                 ),
-                Err(e) => emit(
-                    &app,
+                Err(e) => sink.transfer(
                     TransferProgress {
                         status: "failed".into(),
                         error: Some(e.to_string()),
@@ -491,4 +480,29 @@ pub(crate) async fn download(
     }
 
     Ok(tids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perm_string_formats_unix_mode() {
+        assert_eq!(perm_string(Some(0o755), true), "drwxr-xr-x");
+        assert_eq!(perm_string(Some(0o644), false), "-rw-r--r--");
+        assert_eq!(perm_string(None, true), "drwxr-xr-x");
+    }
+
+    #[test]
+    fn join_remote_handles_trailing_slash() {
+        assert_eq!(join_remote("/root", "a.txt"), "/root/a.txt");
+        assert_eq!(join_remote("/root/", "a.txt"), "/root/a.txt");
+        assert_eq!(join_remote("", "a.txt"), "/a.txt");
+    }
+
+    #[test]
+    fn base_name_takes_last_segment() {
+        assert_eq!(base_name("/var/log/syslog"), "syslog");
+        assert_eq!(base_name("C:\\Users\\qb\\a.txt"), "a.txt");
+    }
 }

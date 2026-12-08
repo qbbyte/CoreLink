@@ -1,7 +1,7 @@
 //! 会话配置的读写命令。
 
 use crate::error::AppResult;
-use crate::sessions::{self, SessionMeta};
+use crate::domain::sessions::{self, SessionMeta};
 
 /// 读取全部会话。
 #[tauri::command]

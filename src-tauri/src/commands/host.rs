@@ -3,7 +3,7 @@
 use tauri::State;
 
 use crate::error::AppResult;
-use crate::ssh::{self, SshState};
+use crate::domain::ssh::{self, SshState};
 
 /// known_hosts 文件路径，设置面板里展示给用户。
 #[tauri::command]

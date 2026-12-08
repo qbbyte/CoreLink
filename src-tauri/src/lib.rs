@@ -1,13 +1,11 @@
+mod adapters;
 mod commands;
 mod config;
-mod creds;
+mod domain;
 mod error;
 mod events;
-mod localfs;
-mod sessions;
-mod ssh;
 
-use ssh::SshState;
+use domain::ssh::SshState;
 
 pub fn run() {
     tauri::Builder::default()

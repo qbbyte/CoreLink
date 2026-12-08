@@ -2,6 +2,9 @@
 //!
 //! 事件名此前是散在各处的字符串字面量，前端也要靠记忆拼写；改一次名字要两边翻。
 //! 这里统一用常量，payload 结构只在这里定义一次。
+//!
+//! 领域层不直接持有 Tauri 的 `AppHandle`，而是依赖这里的 `EventSink` 端口；
+//! 具体实现见 `crate::adapters::TauriSink`，测试里可以换成记录用的假实现。
 
 use serde::Serialize;
 
@@ -38,4 +41,14 @@ pub struct TransferProgress {
     pub status: String,
     /// 失败时的原因；成功为 null
     pub error: Option<String>,
+}
+
+/// 领域层向外发事件的端口。
+///
+/// 用 `Arc<dyn EventSink>` 传给领域函数，返回前就完成克隆，不关心宿主是
+/// Tauri 窗口、测试里的收集器还是将来的 CLI。
+pub trait EventSink: Send + Sync + 'static {
+    fn pty_data(&self, payload: PtyData);
+    fn pty_exit(&self, payload: PtyExit);
+    fn transfer(&self, payload: TransferProgress);
 }

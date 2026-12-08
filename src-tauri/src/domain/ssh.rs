@@ -10,14 +10,13 @@ use russh::client;
 use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
 use crate::config::{
     CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
     KEEPALIVE_MAX_MISSED, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
 };
-use crate::events::{self, PtyData, PtyExit};
+use crate::events::{EventSink, PtyData, PtyExit};
 use crate::error::{AppError, AppResult};
 
 // ---------------------------------------------------------------- 主机密钥校验
@@ -202,7 +201,7 @@ impl SshState {
 ///
 /// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。
 pub(crate) async fn connect(
-    app: &AppHandle,
+    sink: Arc<dyn EventSink>,
     state: &SshState,
     opts: ConnectOpts,
 ) -> AppResult<ConnectResult> {
@@ -358,21 +357,21 @@ pub(crate) async fn connect(
     };
     state.set_slot(&id, slot);
 
-    let app_handle: AppHandle = app.clone();
+    let sink_for_task = sink.clone();
     let task_id = id.clone();
 
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         loop {
             tokio::select! {
                 msg = channel.wait() => match msg {
                     Some(ChannelMsg::Data { data }) => {
-                        let _ = app_handle.emit(events::PTY_DATA, PtyData {
+                        sink_for_task.pty_data(PtyData {
                             id: task_id.clone(),
                             data: B64.encode(&data[..]),
                         });
                     }
                     Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        let _ = app_handle.emit(events::PTY_DATA, PtyData {
+                        sink_for_task.pty_data(PtyData {
                             id: task_id.clone(),
                             data: B64.encode(&data[..]),
                         });
@@ -393,7 +392,7 @@ pub(crate) async fn connect(
         }
 
         let _ = channel.close().await;
-        let _ = app_handle.emit(events::PTY_EXIT, PtyExit { id: task_id });
+        sink_for_task.pty_exit(PtyExit { id: task_id });
     });
 
     state

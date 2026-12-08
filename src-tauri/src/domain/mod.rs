@@ -1,0 +1,9 @@
+//! 领域层：SSH 会话、SFTP 传输、会话配置、凭据、本地文件系统。
+//!
+//! 这一层不认识 Tauri：外部世界只通过 `crate::events::EventSink` 端口与它交互，
+//! 因此可以脱离应用运行时单独编译与测试。
+
+pub mod creds;
+pub mod localfs;
+pub mod sessions;
+pub mod ssh;

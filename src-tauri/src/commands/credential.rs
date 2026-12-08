@@ -1,7 +1,7 @@
 //! 系统凭据库相关命令。
 
 use crate::error::AppResult;
-use crate::creds::{self, CredResult};
+use crate::domain::creds::{self, CredResult};
 
 #[tauri::command]
 pub fn cred_save(

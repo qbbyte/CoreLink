@@ -2,8 +2,9 @@
 
 use tauri::{AppHandle, State};
 
+use crate::adapters::tauri_sink::sink_of;
 use crate::error::AppResult;
-use crate::ssh::{self, ConnectOpts, ConnectResult, SshState};
+use crate::domain::ssh::{self, ConnectOpts, ConnectResult, SshState};
 
 /// 建立连接：返回会话 id、banner 与主机指纹；主机密钥未知/变更时返回结构化错误。
 #[tauri::command]
@@ -12,7 +13,7 @@ pub async fn ssh_connect(
     state: State<'_, SshState>,
     opts: ConnectOpts,
 ) -> AppResult<ConnectResult> {
-    ssh::connect(&app, state.inner(), opts).await
+    ssh::connect(sink_of(&app), state.inner(), opts).await
 }
 
 /// 把键盘输入写进 PTY。

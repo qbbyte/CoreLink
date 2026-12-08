@@ -2,9 +2,10 @@
 
 use tauri::{AppHandle, State};
 
+use crate::adapters::tauri_sink::sink_of;
 use crate::error::AppResult;
-use crate::ssh::sftp::{self, RemoteEntry, SftpStatus};
-use crate::ssh::SshState;
+use crate::domain::ssh::sftp::{self, RemoteEntry, SftpStatus};
+use crate::domain::ssh::SshState;
 
 #[tauri::command]
 pub fn sftp_status(state: State<'_, SshState>, id: String) -> SftpStatus {
@@ -69,7 +70,7 @@ pub async fn sftp_upload(
     local_paths: Vec<String>,
     remote_dir: String,
 ) -> AppResult<Vec<String>> {
-    sftp::upload(&app, state.inner(), &id, local_paths, remote_dir).await
+    sftp::upload(sink_of(&app), state.inner(), &id, local_paths, remote_dir).await
 }
 
 /// 下载远端文件到本地目录，返回本批任务 id。
@@ -81,7 +82,7 @@ pub async fn sftp_download(
     remote_paths: Vec<String>,
     local_dir: String,
 ) -> AppResult<Vec<String>> {
-    sftp::download(&app, state.inner(), &id, remote_paths, local_dir).await
+    sftp::download(sink_of(&app), state.inner(), &id, remote_paths, local_dir).await
 }
 
 #[tauri::command]
