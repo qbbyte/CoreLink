@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-import type { RemoteEntry, SftpStatus } from "../types";
+import type { FileChunk, RemoteEntry, SftpStatus } from "../types";
 
 export const sftpStatus = (id: string) => invoke<SftpStatus>("sftp_status", { id });
 
@@ -17,6 +17,17 @@ export const sftpRename = (id: string, from: string, to: string) =>
 
 export const sftpRemove = (id: string, path: string, dir: boolean) =>
   invoke<void>("sftp_remove", { id, path, dir });
+
+/**
+ * 读取远端文本文件的一块，首块 offset 传 0，之后按返回的 next 继续。
+ * `encoding` 首块传 null（由后端探测），后续带上探测结果，保证整份文件解码一致。
+ */
+export const sftpReadText = (
+  id: string,
+  path: string,
+  offset: number,
+  encoding: string | null = null
+) => invoke<FileChunk>("sftp_read_text", { id, path, offset, encoding });
 
 /** 上传前探测同名文件，返回会被覆盖的文件名。 */
 export const sftpCheckConflict = (

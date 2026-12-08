@@ -14,25 +14,58 @@ npm run tauri:build   # 打包
 
 ## 目录结构
 
+前端分四层，依赖方向单一：`components` → `stores` / `api` → `types`，没有反向 import。
+
 ```
-design-system/          设计令牌（tokens.css / glass.css / unocss 配置）
+design-system/          设计令牌（tokens.css / glass.css）
 src/
+  main.ts               挂载入口，按顺序引入设计令牌与全局样式
   App.vue               主网格（48 / 260 / 1fr / 380，行 36 / 1fr / 200 / 24）
-  store.ts              会话、SFTP、传输队列的前端状态
+  types/index.ts        前后端共享类型（SessionMeta / RemoteEntry / TransferTask…）
+  api/                  23 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
+    ssh.ts sftp.ts session.ts credential.ts local.ts
+  stores/               状态与行为，全部单向依赖 state.ts
+    state.ts            唯一的 reactive 单例
+    persist.ts          localStorage 读写（主题 / 字体 / 脚本）
+    ui.ts               主题、字体、登录脚本
+    session.ts          会话列表与标签，连接状态按标签镜像到 store.conn
+    sftp.ts             远端目录浏览与上传下载发起
+    transfer.ts         sftp:progress 事件与传输队列
+    credential.ts       系统凭据库
+    format.ts           大小 / 速度 / 时间格式化
+  store.ts              兼容层，仅 `export * from "./stores"`
+  utils/error.ts        统一错误文案（AppError → 可读消息）
+  utils/bytes.ts        base64 → 字节、按编码标签建 TextDecoder
+  styles/app.css        全局布局、原子类、状态圆点
   components/
     TitleBar.vue        自绘标题栏 + 标签条 + 窗控
     ActivityBar.vue     左侧 48px 图标栏
-    SessionSidebar.vue  会话树（28px 行高）
-    TerminalPane.vue    xterm + SSH 数据泵 + 连接栏
-    SftpPane.vue       SFTP 面板（26px 行高，固定列宽）
-    TransferDrawer.vue 传输队列（44px 行，2px 进度条）
-    StatusBar.vue      24px 状态栏
+    SessionSidebar.vue  会话树
+    TerminalPane.vue    多标签容器：每标签一份 TerminalView，切标签只改可见性
+    TerminalView.vue    单个标签的终端外壳，只做装配与会话→表单回填
+    SftpPane.vue        SFTP 面板外壳，只做装配
+    TransferDrawer.vue  传输队列
+    StatusBar.vue       状态栏
+    NewSessionDialog.vue 新建 / 编辑会话
+    SettingsDialog.vue  设置外壳（左栏导航 + 切页）
+    settings/           设置三页（外观 / 登录 / 数据）与共用样式
+    sftp/               SFTP 子组件与三个 composable（路径条、文件操作、拖拽）
+    terminal/           终端子组件与四个 composable（xterm 实例、连接、菜单、拖拽）
 src-tauri/
-  src/lib.rs            应用入口与命令注册
-  src/ssh/mod.rs        russh 连接、认证、PTY 泵送
+  src/main.rs           二进制入口，调用 lib::run
+  src/lib.rs            应用装配与命令注册
+  src/config.rs         超时、分块大小、PTY 默认值等常量
+  src/error.rs          AppError（thiserror 派生）+ 手写序列化契约
+  src/events.rs         EventSink 端口与事件负载
+  src/adapters/         EventSink 的 Tauri 实现，唯一接触 AppHandle 的地方
+  src/commands/         23 个命令的薄壳，按领域拆成七个文件
+  src/domain/           ssh / sessions / creds / localfs，纯逻辑、可单测
 ```
 
-## 已实现（骨架范围）
+Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件通过 `EventSink` 端口回调，
+由 `adapters/tauri_sink.rs` 注入。这样领域逻辑能脱离 Tauri 单测（`cargo test --lib`）。
+
+## 已实现
 
 - 三区 + 抽屉 + 状态栏的完整布局，严格贴边、1px 分割线、无外边距。
 - 浅色液态玻璃：标题栏、图标栏、状态栏使用 `.glass-bar` / 玻璃底。
@@ -52,7 +85,9 @@ src-tauri/
 - **渲染**：优先 WebGL（不可用时自动回退），Unicode 11 宽度表，中文与 emoji 列宽准确。
 - **拖拽上传**：把本地文件拖到右侧 SFTP 面板，松手先弹确认（显示目标目录、文件大小与合计），点「上传」才真正写入；目标目录在松手那一刻定格，避免中途切目录传错地方。文件夹暂不支持（会提示先压缩）。
 - **拖拽插入路径**：把文件拖到终端画布，松手把本地绝对路径以 POSIX 单引号转义后粘到当前命令后（不自动回车执行）；未连接时不响应。
-- **右键远端文件**：SFTP 列表右键可「插入路径到终端」（远端绝对路径，同样单引号转义）、复制路径、下载、重命名、删除。
+- **右键远端文件**：SFTP 列表右键可「查看内容」（只读预览）、「插入路径到终端」（远端绝对路径，同样单引号转义）、复制路径、下载、重命名、删除。
+- **远端文本预览**：双击文件（或右键「查看内容」）直接看内容，只读、不落盘。内容按 256 KB 分块增量加载，滚到底部自动取下一块，直到文件末尾，多大的文件都能完整读完；累计超过 2 MB 后改为手动点「继续加载」，避免单个 `<pre>` 塞太多文本把界面拖卡。首块头部含 NUL 或控制字符占比过高判定为二进制，只提示不渲染；`Esc` 或点遮罩关闭，可复制已加载内容或下载到本地。
+- **编码自适应**：预览取的是原始字节（base64 过桥），编码由后端探测 —— BOM 优先，纯合法 UTF-8 直接判 UTF-8，否则交给字符统计模型在 GBK / Big5 / Shift_JIS 等之间裁决；前端按该标签用 `TextDecoder` 流式解码，跨块截断的双字节/三字节字符由解码器自己缓冲，GBK 日志、Windows 下生成的中文脚本都不再是乱码，弹层上会显示实际使用的编码。
 - **认证**：密码或私钥（支持带口令的加密私钥，RSA 自动协商 `server-sig-algs`）；连接超时 15 秒，不会无限等待。
 - **登录后自动执行**：可配置一段命令，连接成功后自动执行一次，典型用途是彩色提示符与 `ls` 别名；只影响当前会话，不改服务器文件。
 - **SFTP 路径直达**：面包屑右侧按钮切换成输入框，回车直接跳到任意绝对路径，支持相对路径与 `.` / `..` 折叠；非法路径只报错，不清空当前列表。

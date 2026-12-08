@@ -2,19 +2,22 @@
 //! 只是在这条连接上再开一个 subsystem 通道。
 
 use std::collections::HashMap;
+use std::io::SeekFrom;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use encoding_rs::Encoding;
 use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use super::ClientHandler;
 use super::SshState;
-use crate::config::{TRANSFER_CHUNK, TRANSFER_TICK};
+use crate::config::{PREVIEW_CHUNK_BYTES, PREVIEW_SNIFF_BYTES, TRANSFER_CHUNK, TRANSFER_TICK};
 use crate::error::{AppError, AppResult};
 use crate::events::{EventSink, TransferProgress};
 
@@ -45,6 +48,34 @@ pub struct RemoteEntry {
     mtime: u64,
     /// rwxr-xr-x 形式的权限串
     perm: String,
+}
+
+/// 文本预览的一块。前端按 `next` 继续请求，直到 `eof`，因此能看完整文件。
+///
+/// 内容以原始字节的 base64 返回，由前端用 `TextDecoder(encoding, {stream:true})`
+/// 流式解码 —— 这样跨块的 GBK 双字节、UTF-8 三字节字符都不会被切坏，
+/// 后端也不必为每种编码各写一遍边界回溯。
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChunk {
+    path: String,
+    name: String,
+    /// 远端真实大小（字节）
+    size: u64,
+    /// 本块起点
+    offset: u64,
+    /// 本块实际返回的字节数
+    read: u64,
+    /// 下一块的起点；等于 size 表示读完
+    next: u64,
+    /// 已经读到文件末尾
+    eof: bool,
+    /// 是否判定为二进制（只在首块判定），此时 bytes 为空
+    binary: bool,
+    /// 内容所用编码的 WHATWG 标签（UTF-8 / GBK / Big5 / `Shift_JIS`…）
+    encoding: String,
+    /// 原始字节的 base64
+    bytes: String,
 }
 
 struct Transfer {
@@ -224,6 +255,152 @@ pub(crate) async fn remove(
             .await
             .map_err(|e| AppError::other(format!("删除文件失败：{e}")))
     }
+}
+
+// ---------------------------------------------------------------- 预览
+
+/// 粗略判定二进制：含 NUL，或控制字符占比过高。
+///
+/// 只用于首块，命中就整份文件不渲染文本 —— 把真正的二进制当文本画出来
+/// 会直接糊满一屏乱码，比提示「看不了」更糟。
+fn looks_binary(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(PREVIEW_SNIFF_BYTES)];
+    if head.is_empty() {
+        return false;
+    }
+    if head.contains(&0) {
+        return true;
+    }
+    let ctrl = head
+        .iter()
+        .filter(|&&b| b < 0x09 || (0x0e..0x20).contains(&b) || b == 0x7f)
+        .count();
+    ctrl * 100 / head.len() > 10
+}
+
+/// 判断内容编码：BOM 优先，其次合法 UTF-8，最后交给 chardetng 统计探测。
+///
+/// 纯 ASCII 也是合法 UTF-8，会走第二条分支直接判定 UTF-8，
+/// 不会被探测器猜成 windows-1252 之类。
+fn detect_encoding(head: &[u8]) -> &'static Encoding {
+    if let Some((enc, _)) = Encoding::for_bom(head) {
+        return enc;
+    }
+    if std::str::from_utf8(head).is_ok() {
+        return encoding_rs::UTF_8;
+    }
+    let mut detector = chardetng::EncodingDetector::new();
+    detector.feed(head, true);
+    detector.guess(None, true)
+}
+
+/// 读取远端文本文件的一块。`offset` 为字节偏移，首块传 0；
+/// `encoding` 首块传 `None`，之后把上次返回的标签带回来，
+/// 保证整份文件始终用同一套编码解码。
+pub(crate) async fn read_chunk(
+    state: &SshState,
+    id: &str,
+    path: String,
+    offset: u64,
+    encoding: Option<String>,
+) -> AppResult<FileChunk> {
+    let sftp = session_of(state, id)?;
+
+    let meta = sftp
+        .metadata(path.as_str())
+        .await
+        .map_err(|e| format!("读取文件属性失败：{e}"))?;
+    if meta.file_type().is_dir() {
+        return Err("这是一个目录，无法查看内容".into());
+    }
+    let size = meta.size.unwrap_or(0);
+    let name = base_name(&path);
+
+    // 文件在阅读期间被截短：别再越界要数据
+    if offset > 0 && size > 0 && offset >= size {
+        return Ok(FileChunk {
+            name,
+            path,
+            size,
+            offset,
+            read: 0,
+            next: size,
+            eof: true,
+            binary: false,
+            encoding: encoding.unwrap_or_else(|| "UTF-8".into()),
+            bytes: String::new(),
+        });
+    }
+
+    let mut file = sftp
+        .open(path.as_str())
+        .await
+        .map_err(|e| format!("打开文件失败：{e}"))?;
+    if offset > 0 {
+        file.seek(SeekFrom::Start(offset))
+            .await
+            .map_err(|e| format!("定位文件失败：{e}"))?;
+    }
+
+    // 不按 size 预分配：有的服务器 stat 返回 0，实际文件很大
+    let mut buf: Vec<u8> = Vec::with_capacity(PREVIEW_CHUNK_BYTES.min(64 * 1024));
+    let mut chunk = vec![0u8; TRANSFER_CHUNK.min(PREVIEW_CHUNK_BYTES)];
+    while buf.len() < PREVIEW_CHUNK_BYTES {
+        let want = (PREVIEW_CHUNK_BYTES - buf.len()).min(chunk.len());
+        let n = file
+            .read(&mut chunk[..want])
+            .await
+            .map_err(|e| format!("读取文件失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    // File 的 Drop 里已经 close_nowait，这里 drop 即释放远端句柄
+    drop(file);
+
+    // 只有首块做二进制嗅探，后续块不必重复判断
+    if offset == 0 && looks_binary(&buf) {
+        return Ok(FileChunk {
+            name,
+            path,
+            size,
+            offset,
+            read: buf.len() as u64,
+            next: offset,
+            eof: true,
+            binary: true,
+            encoding: "UTF-8".into(),
+            bytes: String::new(),
+        });
+    }
+
+    let short = buf.len() < PREVIEW_CHUNK_BYTES;
+    // 首块探测编码；后续块沿用客户端带回来的标签，避免整份文件混用两套解码
+    let enc = if offset == 0 {
+        detect_encoding(&buf)
+    } else {
+        encoding
+            .as_deref()
+            .and_then(|label| Encoding::for_label(label.as_bytes()))
+            .unwrap_or(encoding_rs::UTF_8)
+    };
+
+    let read = buf.len() as u64;
+    let next = offset + read;
+    Ok(FileChunk {
+        name,
+        path,
+        size,
+        offset,
+        read,
+        next,
+        // size 为 0 表示服务端没给大小，此时只能靠「读不满一块」判断到底
+        eof: short || (size > 0 && next >= size),
+        binary: false,
+        encoding: enc.name().to_string(),
+        bytes: B64.encode(&buf),
+    })
 }
 
 // ---------------------------------------------------------------- 传输
@@ -504,5 +681,20 @@ mod tests {
     fn base_name_takes_last_segment() {
         assert_eq!(base_name("/var/log/syslog"), "syslog");
         assert_eq!(base_name("C:\\Users\\qb\\a.txt"), "a.txt");
+    }
+
+    #[test]
+    fn detects_utf8_and_gbk() {
+        let text = "这是一段用于编码探测的中文文本，样本要足够长，否则统计模型容易猜偏到别的编码上去。";
+        assert_eq!(detect_encoding(text.as_bytes()).name(), "UTF-8");
+        let (gbk, _, _) = encoding_rs::GBK.encode(text);
+        assert_eq!(detect_encoding(gbk.as_ref()).name(), "GBK");
+    }
+
+    #[test]
+    fn detects_bom_over_content() {
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(b"plain ascii");
+        assert_eq!(detect_encoding(&bytes).name(), "UTF-8");
     }
 }

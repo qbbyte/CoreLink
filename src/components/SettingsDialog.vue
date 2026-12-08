@@ -3,7 +3,8 @@
  * 设置弹窗外壳：左栏分组导航 + 右栏内容。
  *
  * 三个分组各自是独立组件（settings/ 目录），这里只管开关、切页和 Esc 关闭。
- * 面板样式全部在 settings/settings.css，选择器带 `.dlg` 前缀以免污染其他组件。
+ * 面板样式全部在 settings/settings.css，根类名用 `.sd` 而不是 `.dlg`：
+ * NewSessionDialog 的弹窗根类就叫 `.dlg`，同名会让两套尺寸规则互相串。
  */
 
 import { onBeforeUnmount, onMounted, ref } from "vue";
@@ -45,8 +46,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
-  <div v-if="store.ui.settingsOpen" class="dlg-mask" @click.self="close">
-    <div class="dlg" role="dialog" aria-modal="true">
+  <div v-if="store.ui.settingsOpen" class="sd-mask" @click.self="close">
+    <div class="sd" role="dialog" aria-modal="true">
       <!-- 左栏：分组导航 -->
       <aside class="side">
         <div class="side-brand">设置</div>

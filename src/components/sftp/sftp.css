@@ -1,0 +1,762 @@
+/**
+ * SFTP 面板样式（工具栏 / 路径条 / 列表 / 弹层共用）。
+ *
+ * 拆成子组件后 `scoped` 无法跨组件共享规则，所以集中到这里用普通 CSS。
+ * 面板内的选择器一律挂 `.sftp` 前缀；Teleport 到 body 的弹层不在 `.sftp`
+ * 子树里，改用 `.ctx` / `.cf` 前缀限定。`.icon-btn`、`.mono` 在 TerminalView、
+ * SessionSidebar 里也有同名定义，不加前缀会互相污染。
+ *
+ * 由 main.ts 引入。
+ */
+
+.sftp {
+  border-left: 1px solid var(--c-border-subtle);
+  container-type: inline-size;
+  position: relative;
+}
+
+/* ---------------- 工具栏图标按钮 ---------------- */
+.sftp .icon-btn,
+.cf .icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.sftp .icon-btn:hover:not(:disabled),
+.cf .icon-btn:hover:not(:disabled) {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.sftp .icon-btn:disabled,
+.cf .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ---------------- 路径条 ---------------- */
+.sftp .crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+/* 路径条整体做成地址栏的样子：浅底 + 描边，点空白即可编辑——之前只有一枚小图标，用户找不到入口 */
+.sftp .crumb-box {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 2px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--c-bg-hover);
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+  cursor: text;
+}
+.sftp .crumb-box:hover {
+  background: var(--c-bg-surface);
+  border-color: var(--c-border-strong);
+}
+.sftp .crumbs .jump {
+  width: 20px;
+  height: 18px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  color: var(--c-text-disabled);
+}
+.sftp .crumbs .jump:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.sftp .path-err {
+  flex: 0 0 auto;
+  padding: 5px var(--pad-panel-x);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--c-danger);
+  background: var(--c-danger-soft);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+
+/* 路径历史：浮在列表上方，不挤占行高。32px 工具栏 + 26px 路径条 */
+.sftp .path-hist {
+  position: absolute;
+  top: 58px;
+  left: var(--pad-panel-x);
+  right: var(--pad-panel-x);
+  z-index: 20;
+  padding: 4px;
+  max-height: 236px;
+  overflow-y: auto;
+  background: var(--c-bg-surface);
+  border: 1px solid var(--c-border-subtle);
+  border-radius: 8px;
+  box-shadow:
+    0 12px 28px rgba(18, 28, 45, 0.14),
+    0 2px 6px rgba(18, 28, 45, 0.06);
+}
+.sftp .path-hist-i {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: var(--fs-12);
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  color: var(--c-text-secondary);
+  text-align: left;
+}
+.sftp .path-hist-i.on {
+  background: var(--c-accent-soft);
+  color: var(--c-text-primary);
+}
+.sftp .path-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--fs-12);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--c-text-primary);
+  background: var(--c-bg-app);
+  border: 1px solid var(--c-accent);
+  border-radius: 4px;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-accent) 16%, transparent);
+}
+.sftp .vsep {
+  width: 1px;
+  height: 12px;
+  background: var(--c-border-subtle);
+  flex: 0 0 auto;
+}
+.sftp .crumb-path {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  cursor: text;
+}
+.sftp .crumb {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  white-space: nowrap;
+  min-width: 0;
+}
+.sftp .crumb:hover:not(:disabled) {
+  color: var(--c-accent);
+}
+.sftp .crumb:disabled {
+  opacity: 0.35;
+}
+.sftp .slash {
+  color: var(--c-text-disabled);
+  margin: 0 2px;
+  font-size: var(--fs-12);
+  flex: 0 0 auto;
+}
+
+/* ---------------- 小按钮（编辑行 + 弹层底部共用） ---------------- */
+.sftp .mini-btn,
+.cf .mini-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+  flex: 0 0 auto;
+}
+.sftp .mini-btn:hover:not(:disabled),
+.cf .mini-btn:hover:not(:disabled) {
+  background: var(--c-bg-hover);
+}
+.sftp .mini-btn.primary,
+.cf .mini-btn.primary {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+.sftp .mini-btn:disabled,
+.cf .mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cf .mini-btn.danger {
+  border-color: rgba(207, 34, 46, 0.4);
+  color: var(--c-danger);
+}
+.cf .mini-btn.danger:hover {
+  background: var(--c-danger-soft);
+}
+
+/* ---------------- 新建 / 重命名行 ---------------- */
+.sftp .edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  flex: 0 0 auto;
+}
+.sftp .edit-label {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  flex: 0 0 auto;
+}
+.sftp .edit-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--c-accent);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font-size: var(--fs-12);
+  outline: none;
+}
+
+/* ---------------- 文件列表 ---------------- */
+.sftp .col-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(56px, 6vw, 80px) clamp(112px, 9vw, 132px);
+  height: 24px;
+  align-items: center;
+  padding: 0 var(--pad-row-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  flex: 0 0 auto;
+}
+.sftp .c-size,
+.sftp .c-mtime {
+  text-align: right;
+}
+
+.sftp .rows {
+  flex: 1 1 auto;
+}
+.sftp .row-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(56px, 6vw, 80px) clamp(112px, 9vw, 132px);
+  align-items: center;
+  height: var(--h-row-file);
+  padding: 0 var(--pad-row-x);
+  cursor: default;
+  user-select: none;
+}
+.sftp .row-file:hover {
+  background: var(--c-bg-hover);
+}
+.sftp .row-on {
+  background: var(--c-bg-active);
+}
+.sftp .namecell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-13);
+}
+/* 名字必须能真正收缩，否则窄面板下只挤出"名…" */
+.sftp .namecell .ellipsis {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.sftp .ficon {
+  flex: 0 0 auto;
+  stroke: currentColor;
+}
+.sftp .dim {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+
+.sftp .hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--s-3);
+  font-size: var(--fs-12);
+  color: var(--c-text-tertiary);
+}
+.sftp .err-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px var(--pad-row-x);
+  font-size: var(--fs-11);
+  color: var(--c-danger);
+}
+
+.sftp .spin,
+.cf .spin {
+  animation: sftp-spin 1s linear infinite;
+}
+@keyframes sftp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------- 空态 ---------------- */
+.sftp .empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--s-6) var(--s-4) 0;
+  text-align: center;
+}
+.sftp .empty-icon {
+  color: var(--c-text-disabled);
+}
+.sftp .empty-title {
+  margin: 8px 0 4px;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+}
+.sftp .empty-note {
+  margin: 0;
+  font-size: var(--fs-11);
+  line-height: 1.7;
+  color: var(--c-text-tertiary);
+}
+
+/* ---------------- 底部计数 ---------------- */
+.sftp .sftp-foot {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--pad-panel-x);
+  border-top: 1px solid var(--c-border-subtle);
+  font-size: var(--fs-11);
+  flex: 0 0 auto;
+}
+
+/* ---------------- 右键菜单 ---------------- */
+.ctx-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+}
+.ctx {
+  position: fixed;
+  width: 196px;
+  padding: 4px;
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-md);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px var(--glass-border),
+    0 8px 24px rgba(28, 42, 66, 0.16);
+}
+.ctx .ctx-i {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  text-align: left;
+}
+.ctx .ctx-i:hover:not(:disabled) {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.ctx .ctx-i:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ctx .ctx-i.danger:hover:not(:disabled) {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+/* ---------------- 拖拽悬停提示 ---------------- */
+.sftp .drop-hot {
+  position: absolute;
+  inset: 6px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--c-accent);
+  background: var(--c-accent-soft);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+  text-align: center;
+}
+.sftp .drop-ico {
+  color: var(--c-accent);
+}
+.sftp .drop-title {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+}
+.sftp .drop-path {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--c-accent);
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+/* ---------------- 确认弹层（拖拽落点 / 同名覆盖） ---------------- */
+.cf-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(28, 36, 48, 0.18);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.cf {
+  width: 420px;
+  max-width: calc(100vw - 48px);
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-lg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px var(--glass-border),
+    0 8px 32px rgba(28, 42, 66, 0.16);
+  overflow: hidden;
+}
+.cf .cf-head {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 var(--pad-dialog-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+.cf .cf-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.cf .cf-body {
+  padding: var(--pad-dialog-y) var(--pad-dialog-x);
+}
+.cf .cf-note {
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-11);
+  line-height: 1.6;
+  color: var(--c-text-secondary);
+}
+.cf .cf-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  font-family: var(--f-mono);
+}
+.cf .cf-list li {
+  line-height: 1.8;
+}
+.cf .cf-more {
+  color: var(--c-text-disabled);
+}
+.cf .cf-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding: 10px var(--pad-dialog-x);
+  border-top: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+}
+
+.cf .drop-target {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  padding: 6px 8px;
+  margin-bottom: var(--s-2);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-subtle);
+}
+.cf .drop-target-k {
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.cf .drop-target-v {
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  word-break: break-all;
+}
+.cf .drop-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-family: inherit;
+}
+.cf .drop-nm {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--c-text-secondary);
+}
+.cf .drop-sz {
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.cf .drop-sum {
+  margin-top: var(--s-2);
+  color: var(--c-text-secondary);
+}
+.cf .drop-warn {
+  color: var(--c-warning);
+}
+.cf .mono,
+.sftp .mono {
+  font-family: var(--f-mono);
+}
+
+/* ---------------- 窄面板逐级让位 ---------------- */
+/* 先丢时间、再丢大小、最后连标题一起收起来，名字列始终优先 */
+@container (max-width: 320px) {
+  .sftp .col-head,
+  .sftp .row-file {
+    grid-template-columns: minmax(0, 1fr) 64px;
+  }
+  .sftp .c-mtime {
+    display: none;
+  }
+}
+
+@container (max-width: 220px) {
+  .sftp .col-head,
+  .sftp .row-file {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sftp .c-size {
+    display: none;
+  }
+  .sftp .panel-title {
+    display: none;
+  }
+}
+
+/* ---------------- 文本预览 ---------------- */
+/* 弹层 Teleport 到 body，不在 `.sftp` 子树里，所以单独用 `.pv` 命名空间。
+   `.mini-btn` / `.icon-btn` / `.spin` 都挂在 `.sftp` / `.cf` 下，这里不能复用。 */
+.pv-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: rgba(15, 23, 38, 0.26);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.pv {
+  width: min(920px, 100%);
+  height: min(680px, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--c-bg-surface);
+  border-radius: var(--r-lg);
+  box-shadow:
+    0 24px 64px rgba(18, 28, 45, 0.24),
+    0 2px 8px rgba(18, 28, 45, 0.08);
+}
+.pv-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 var(--pad-dialog-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  color: var(--c-text-secondary);
+}
+.pv-name {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--c-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv-size {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.pv-x {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.pv-x:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+
+.pv-meta {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 var(--pad-dialog-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  font-size: var(--fs-11);
+}
+.pv-path {
+  min-width: 0;
+  color: var(--c-text-tertiary);
+}
+.pv-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--c-bg-hover);
+  color: var(--c-text-secondary);
+}
+.pv-tag.warn {
+  background: var(--c-warning-soft);
+  color: var(--c-warning);
+}
+
+.pv-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 12px var(--pad-dialog-x) 16px;
+  overflow: auto;
+  font-family: var(--f-mono);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--c-text-primary);
+  background: var(--c-bg-surface);
+  tab-size: 4;
+  white-space: pre;
+}
+.pv-text::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.pv-text::-webkit-scrollbar-thumb {
+  background: rgba(107, 122, 143, 0.28);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 6px;
+}
+.pv-text::-webkit-scrollbar-thumb:hover {
+  background: rgba(107, 122, 143, 0.45);
+  background-clip: content-box;
+}
+
+.pv-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--c-text-tertiary);
+}
+.pv-empty p {
+  margin: 0;
+  font-size: var(--fs-12);
+}
+.pv-empty .pv-note {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.pv-loading {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: var(--fs-12);
+  color: var(--c-text-tertiary);
+}
+.pv-spin {
+  animation: sftp-spin 1s linear infinite;
+}
+
+.pv-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px var(--pad-dialog-x);
+  border-top: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+}
+.pv-btn {
+  height: 26px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--c-border-strong);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+  background: transparent;
+}
+.pv-btn:hover:not(:disabled) {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.pv-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pv-btn.primary {
+  border-color: transparent;
+  background: var(--c-accent);
+  color: #fff;
+}
+.pv-btn.primary:hover:not(:disabled) {
+  background: var(--c-accent-hover);
+  color: #fff;
+}

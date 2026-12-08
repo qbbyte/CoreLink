@@ -20,6 +20,13 @@ pub const TRANSFER_CHUNK: usize = 64 * 1024;
 /// 传输进度事件的最小发送间隔，避免每块都触发一次前端重渲染。
 pub const TRANSFER_TICK: Duration = Duration::from_millis(120);
 
+/// 文本预览单次读取的块大小。前端按块累加，滚到底部再要下一块，
+/// 因此再大的日志也能读完，而单次 IPC 不会超过这个量。
+pub const PREVIEW_CHUNK_BYTES: usize = 256 * 1024;
+
+/// 判定二进制文件时检查的头部长度（只看首块）。
+pub const PREVIEW_SNIFF_BYTES: usize = 8 * 1024;
+
 /// 终端默认列数：前端未传尺寸时的兜底值。
 pub const DEFAULT_PTY_COLS: u32 = 120;
 

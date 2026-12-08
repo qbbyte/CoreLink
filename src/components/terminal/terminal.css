@@ -1,0 +1,483 @@
+/**
+ * 终端面板样式：工具条、连接栏、查找条、终端画布、空状态、主机密钥确认层。
+ *
+ * 拆成子组件后 scoped 无法跨组件共享，集中在普通 CSS 里，统一挂 `.pane` 前缀。
+ * 右键菜单的 `.ctx` / `.ctx-mask` 在 SFTP 面板（sftp.css）已有同定义且是全局的，
+ * 这里改名 `.tctx`，否则两边尺寸与内边距会互相覆盖。
+ *
+ * 由 main.ts 引入。
+ */
+
+.pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--c-bg-surface);
+}
+
+/* ---------------- 工具条 ---------------- */
+.pane .sep {
+  width: 1px;
+  height: 12px;
+  background: var(--c-border-subtle);
+}
+.pane .enc {
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.pane .icon-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.pane .icon-btn:hover:not(:disabled) {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+
+.pane .btn-tiny {
+  height: 22px;
+  padding: 0 var(--s-2);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-11);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.pane .btn-ghost {
+  border: 1px solid var(--c-border-strong);
+  color: var(--c-text-secondary);
+  background: transparent;
+}
+.pane .btn-ghost:hover:not(:disabled) {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.pane .btn-ghost:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.pane .btn-primary {
+  background: var(--c-accent);
+  color: #fff;
+}
+.pane .btn-primary:hover:not(:disabled) {
+  background: var(--c-accent-hover);
+}
+.pane .btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.pane .btn-danger {
+  border: 1px solid rgba(207, 34, 46, 0.4);
+  color: var(--c-danger);
+  background: transparent;
+}
+.pane .btn-danger:hover {
+  background: var(--c-danger-soft);
+}
+
+/* ---------------- 连接栏 ---------------- */
+.pane .connect-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+.pane .connect-bar-hidden {
+  display: none;
+}
+.pane .f {
+  height: 24px;
+  min-width: 44px;
+  padding: 0 6px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font-size: var(--fs-12);
+  outline: none;
+}
+.pane .f:focus {
+  border-color: var(--c-accent);
+}
+.pane .f-user {
+  flex: 0 1 84px;
+}
+.pane .f-host {
+  flex: 1 1 130px;
+}
+.pane .f-port {
+  flex: 0 0 48px;
+  text-align: right;
+}
+.pane .f-pwd {
+  flex: 1 1 110px;
+}
+.pane .f-key {
+  flex: 1 1 130px;
+}
+.pane .f-pass {
+  flex: 0 1 96px;
+}
+.pane .at,
+.pane .colon {
+  color: var(--c-text-tertiary);
+  font-size: var(--fs-12);
+}
+
+/* 记住密码：22px 图标位，激活时变强调色，不占连接栏宽度 */
+.pane .key-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.pane .key-btn:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.pane .key-on {
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+
+/* ---------------- 错误条 ---------------- */
+/* 错误单独一条，不挤在表单里被省略号吃掉 */
+.pane .err-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 26px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid rgba(207, 34, 46, 0.18);
+  background: var(--c-danger-soft);
+  font-size: var(--fs-11);
+  color: var(--c-danger);
+  flex: 0 0 auto;
+}
+.pane .err-close {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  line-height: 14px;
+  border-radius: var(--r-xs);
+  color: var(--c-danger);
+  font-size: 14px;
+}
+.pane .err-close:hover {
+  background: rgba(207, 34, 46, 0.12);
+}
+
+/* ---------------- 终端画布 ---------------- */
+.pane .term-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 0 6px 12px;
+  overflow: hidden;
+  background: #fdf6e3;
+}
+
+/* 细滚动条，别把终端挤出一块白边 */
+.pane .term-host .xterm-viewport::-webkit-scrollbar {
+  width: 10px;
+}
+.pane .term-host .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(107, 122, 143, 0.28);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 6px;
+}
+.pane .term-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(107, 122, 143, 0.45);
+  background-clip: content-box;
+}
+.pane .term-host .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 深色终端：只染终端画布，外围仍是浅色 UI */
+.pane.theme-dark .term-host {
+  background: #0f1419;
+}
+.pane.theme-dark .term-host .xterm-viewport::-webkit-scrollbar-thumb {
+  background: rgba(214, 221, 230, 0.22);
+  background-clip: content-box;
+}
+.pane.theme-dark .term-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 221, 230, 0.38);
+  background-clip: content-box;
+}
+
+/* ---------------- 拖文件到终端 ---------------- */
+.pane .term-drop-hot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px dashed var(--c-accent);
+  background: var(--c-accent-soft);
+  pointer-events: none;
+  text-align: center;
+}
+.pane .tdh-ico {
+  color: var(--c-accent);
+}
+.pane .tdh-title {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+}
+.pane .tdh-note {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+
+/* ---------------- 终端内查找 ---------------- */
+.pane .find-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 var(--s-2) 0 var(--s-3);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  flex: 0 0 auto;
+}
+.pane .find-ico {
+  flex: 0 0 auto;
+  color: var(--c-text-tertiary);
+}
+.pane .find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font-size: var(--fs-12);
+  outline: none;
+}
+.pane .find-input:focus {
+  border-color: var(--c-accent);
+}
+.pane .find-btn {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.pane .find-btn:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.pane .find-x {
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---------------- 右键菜单（与 SFTP 的 .ctx 区分） ---------------- */
+.tctx-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.tctx {
+  position: fixed;
+  width: 180px;
+  padding: 4px;
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-md);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px var(--glass-border),
+    0 8px 24px rgba(28, 42, 66, 0.16);
+}
+.tctx .ctx-i {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  text-align: left;
+}
+.tctx .ctx-i:hover:not(:disabled) {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+.tctx .ctx-i:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.tctx .ctx-ico {
+  width: 12px;
+}
+.tctx .ctx-k {
+  margin-left: auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+
+/* ---------------- 空状态 ---------------- */
+.pane .empty-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--s-4);
+  transform: translateY(6%);
+  pointer-events: none;
+}
+.pane .empty-card {
+  text-align: center;
+  color: var(--c-text-tertiary);
+}
+.pane .empty-icon {
+  color: var(--c-text-disabled);
+}
+.pane .empty-title {
+  margin: 8px 0 4px;
+  font-size: var(--fs-13);
+  color: var(--c-text-secondary);
+}
+.pane .empty-note {
+  margin: 0;
+  font-size: var(--fs-11);
+}
+/* 空状态压在深色画布上，文字要换成浅色 */
+.pane.theme-dark .empty-icon {
+  color: #46525f;
+}
+.pane.theme-dark .empty-title {
+  color: #c7d0da;
+}
+.pane.theme-dark .empty-note {
+  color: #7c8899;
+}
+
+/* ---------------- 主机密钥确认层 ---------------- */
+.pane .hk-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(238, 242, 248, 0.6);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  z-index: 5;
+}
+.pane .hk-card {
+  width: 420px;
+  max-width: calc(100% - 48px);
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-lg);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px var(--glass-border),
+    0 8px 32px rgba(28, 42, 66, 0.14);
+  overflow: hidden;
+}
+.pane .hk-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 var(--pad-dialog-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+}
+.pane .hk-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.pane .hk-dot.warn {
+  background: var(--c-warning);
+}
+.pane .hk-dot.danger {
+  background: var(--c-danger);
+}
+.pane .hk-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.pane .danger-text {
+  color: var(--c-danger);
+}
+.pane .hk-body {
+  padding: var(--pad-dialog-y) var(--pad-dialog-x);
+}
+.pane .hk-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  padding: 3px 0;
+}
+.pane .hk-k {
+  flex: 0 0 60px;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+}
+.pane .hk-v {
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  word-break: break-all;
+}
+.pane .mono {
+  font-family: var(--f-mono);
+}
+.pane .fp {
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.pane .hk-note {
+  margin: var(--s-3) 0 0;
+  font-size: var(--fs-11);
+  line-height: 1.6;
+  color: var(--c-text-tertiary);
+}
+.pane .hk-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding: 10px var(--pad-dialog-x);
+  border-top: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+}

@@ -59,6 +59,44 @@ export interface RemoteEntry {
   perm: string;
 }
 
+/** 远端文本文件的一块内容：按 next 继续取，直到 eof */
+export interface FileChunk {
+  path: string;
+  name: string;
+  /** 远端真实大小，0 表示服务端没给（只能靠 eof 判断读完） */
+  size: number;
+  /** 本块起点 */
+  offset: number;
+  /** 本块实际返回的字节数（原始字节，未按字符边界对齐） */
+  read: number;
+  /** 下一块起点 */
+  next: number;
+  eof: boolean;
+  /** 是否判定为二进制，此时 bytes 为空 */
+  binary: boolean;
+  /** 内容编码的 WHATWG 标签：UTF-8 / GBK / Big5 / Shift_JIS …，首块由后端探测 */
+  encoding: string;
+  /** 原始字节的 base64，由前端 TextDecoder 流式解码 */
+  bytes: string;
+}
+
+/** 预览面板持有的累计状态：text 是已解码的全部内容 */
+export interface FilePreviewState {
+  path: string;
+  name: string;
+  size: number;
+  next: number;
+  eof: boolean;
+  binary: boolean;
+  /** 整份文件统一的解码编码，首块探测后固定 */
+  encoding: string;
+  text: string;
+  /** 已加载字节数 */
+  loaded: number;
+  /** 下一块请求进行中 */
+  loadingMore: boolean;
+}
+
 export interface SftpStatus {
   ready: boolean;
   cwd: string;

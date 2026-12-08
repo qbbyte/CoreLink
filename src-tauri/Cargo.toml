@@ -22,6 +22,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 # 用 ring 作为加密后端：避免 aws-lc-sys 依赖 NASM（Windows 上常缺失）
 russh = { version = "0.54", default-features = false, features = ["ring", "rsa"] }
 base64 = "0.22"
+# 非 UTF-8 文本（GBK / Big5 / Shift_JIS…）预览：探测编码 + 依据编码解码
+encoding_rs = "0.8"
+chardetng = "0.1"
 uuid = { version = "1", features = ["v4"] }
 russh-sftp = "4.0.0"
 tauri-plugin-dialog = "2.0.0-rc.8"

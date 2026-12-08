@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 
 use crate::adapters::tauri_sink::sink_of;
 use crate::error::AppResult;
-use crate::domain::ssh::sftp::{self, RemoteEntry, SftpStatus};
+use crate::domain::ssh::sftp::{self, FileChunk, RemoteEntry, SftpStatus};
 use crate::domain::ssh::SshState;
 
 #[tauri::command]
@@ -48,6 +48,20 @@ pub async fn sftp_remove(
     dir: bool,
 ) -> AppResult<()> {
     sftp::remove(state.inner(), &id, path, dir).await
+}
+
+/// 读取远端文本文件的一块用于预览（只读）。首块 `offset` 传 0，
+/// 之后按上次返回的 `next` 继续取，直到 `eof`；`encoding` 首块传 null，
+/// 后续带上首次判定结果，保证整份文件用同一套解码。
+#[tauri::command]
+pub async fn sftp_read_text(
+    state: State<'_, SshState>,
+    id: String,
+    path: String,
+    offset: u64,
+    encoding: Option<String>,
+) -> AppResult<FileChunk> {
+    sftp::read_chunk(state.inner(), &id, path, offset, encoding).await
 }
 
 /// 上传前探测同名文件，返回会被覆盖的文件名列表。

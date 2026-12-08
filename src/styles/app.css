@@ -140,6 +140,36 @@ input {
   flex: 1 1 auto;
 }
 
+/* 状态圆点：工具栏、会话行、标签、状态栏共用。之前只有 class 没有样式，
+   这几个位置一直是 0 宽的空 span，连接状态在小圆点上根本看不出来 */
+.dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c-border-strong);
+}
+.dot-online {
+  background: var(--c-success);
+}
+.dot-connecting {
+  background: var(--c-warning);
+  animation: dot-breathe 1.2s ease-in-out infinite;
+}
+.dot-offline {
+  background: var(--c-border-strong);
+}
+@keyframes dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .ellipsis {
   overflow: hidden;
   text-overflow: ellipsis;

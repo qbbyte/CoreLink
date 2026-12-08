@@ -9,6 +9,7 @@
 import { reactive } from "vue";
 import type {
   ConnStatus,
+  FilePreviewState,
   RemoteEntry,
   SessionMeta,
   TermFont,
@@ -62,6 +63,10 @@ export const store = reactive({
     loading: false,
     /** 上传时检测到同名文件，等待用户决定 */
     pendingUpload: null as null | { paths: string[]; conflicts: string[] },
+    /** 正在预览的远端文件（已加载部分的累计状态），null 表示没打开 */
+    preview: null as FilePreviewState | null,
+    /** 预览读取中（大文件或慢链路时先给个加载态） */
+    previewLoading: false,
   },
 
   /** 真实传输队列，初始为空 */

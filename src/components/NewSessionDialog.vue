@@ -86,7 +86,7 @@ async function submit() {
   };
   try {
     await upsertSession(payload);
-  } catch (e: any) {
+  } catch (e) {
     err.value = errText(e, "保存失败");
   } finally {
     busy.value = false;
@@ -199,6 +199,10 @@ async function submit() {
 .dlg {
   width: 460px;
   max-width: calc(100vw - 48px);
+  /* 显式声明纵向排列：这个类名和设置面板的弹窗外壳曾经撞过名，
+     当时被那份全局 `display:flex` 摆成了横向三栏，别再依赖默认值 */
+  display: flex;
+  flex-direction: column;
   background: var(--glass-bg-elevated);
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
