@@ -1,5 +1,7 @@
 # coreLink
 
+[![CI](https://github.com/qbbyte/CoreLink/actions/workflows/ci.yml/badge.svg)](https://github.com/qbbyte/CoreLink/actions/workflows/ci.yml)
+
 一体化 SSH 终端 + SFTP 文件管理桌面客户端。Tauri 2 + Rust(russh) + Vue 3 + xterm.js。
 
 ## 快速开始
@@ -73,7 +75,7 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 ## 已实现
 
-- 三区 + 抽屉 + 状态栏的完整布局，严格贴边、1px 分割线、无外边距；抽屉里两页共存（传输队列 / 资源监控），共用同一个 `Ctrl+J` 与行高。
+- 三区 + 抽屉 + 状态栏的完整布局，严格贴边、1px 分割线、无外边距；抽屉里三页共存（传输队列 / 资源监控 / 端口占用），共用同一个 `Ctrl+J` 与行高。
 - 浅色液态玻璃：标题栏、图标栏、状态栏使用 `.glass-bar` / 玻璃底。
 - SSH 连接 → 密码认证 → PTY → shell，输出经 **base64 + 流式 TextDecoder** 送到 xterm，跨包截断的多字节字符不乱码。
 - 终端输入转发、窗口尺寸同步（`pty_resize`）、断开连接。
@@ -107,6 +109,19 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 - **端口占用**：抽屉的「端口占用」页列出远端正在监听的端口，按端口号排序，可按 TCP / UDP 过滤，支持手动刷新（默认 10 秒一轮）。优先用 `ss -tulnp`，没有 `ss` 退回 `netstat -tulnp`，两者都没有时明确提示，不返回空列表冒充"没有端口"。IPv4 与 IPv6 的同一条监听合并成一行，通配地址统一显示 `*`。进程名需要 root 才能看全，普通用户下工具条会提示「进程名需 root」，而不是把 `—` 当成没有进程。
 
 本版本**不含任何演示数据**：会话、文件列表、传输队列初始均为空，全部由真实操作产生。
+
+## 质量校验
+
+每次推送到 `main` 或提 PR 都会跑 GitHub Actions（`.github/workflows/ci.yml`），两个作业并行：
+
+| 作业 | 平台 | 内容 |
+| --- | --- | --- |
+| 前端 | Ubuntu | `npm ci` → `vue-tsc --noEmit` → `vite build` |
+| Rust | Windows | 先构建前端（`generate_context!` 编译期要求 `dist` 存在）→ `cargo clippy --all-targets -- -D warnings` → `cargo test --lib` |
+
+clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，所以警告直接算失败。
+21 项单测覆盖分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写等纯逻辑 —— 领域层不出现 `tauri::`，
+因此能脱离窗口运行。
 
 ## 尚未接入（对应 PRD）
 
