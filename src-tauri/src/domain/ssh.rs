@@ -6,6 +6,7 @@ pub mod sftp;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use russh::client;
@@ -14,10 +15,11 @@ use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 use crate::config::{
     CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
-    KEEPALIVE_MAX_MISSED, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
+    KEEPALIVE_MAX_MISSED, MAX_EXEC_BYTES, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
 };
 use crate::events::{EventSink, PtyData, PtyExit};
 use crate::error::{AppError, AppResult};
@@ -578,6 +580,55 @@ async fn authenticate(
 }
 
 // ---------------------------------------------------------------- 命令
+
+/// 在会话上开一个 `exec` 通道跑一条命令，把输出收集成字符串。
+///
+/// 资源采样、端口扫描都走它：不新建连接、不占用终端，输出有 `MAX_EXEC_BYTES`
+/// 硬上限，超时由调用方给。远端没有这个命令时返回空串而不是报错，调用方自己
+/// 判断"这段没输出"该怎么降级。
+///
+/// # Errors
+///
+/// 会话已断开、通道打不开、命令下发失败，或超过 `deadline` 没有收完。
+pub(crate) async fn exec_collect(
+    state: &SshState,
+    id: &str,
+    cmd: &str,
+    deadline: Duration,
+) -> AppResult<String> {
+    let handle = state.handle(id)?;
+    let mut channel = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| AppError::other(format!("打开命令通道失败：{e}")))?;
+
+    channel
+        .exec(true, cmd)
+        .await
+        .map_err(|e| AppError::other(format!("执行远端命令失败：{e}")))?;
+
+    let mut out: Vec<u8> = Vec::with_capacity(8 * 1024);
+    let collect = async {
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                    out.extend_from_slice(&data);
+                    if out.len() >= MAX_EXEC_BYTES {
+                        break;
+                    }
+                }
+                ChannelMsg::Eof | ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+    };
+
+    timeout(deadline, collect)
+        .await
+        .map_err(|_| AppError::other("执行远端命令超时"))?;
+
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
 
 /// 建立连接并启动 PTY 事件循环。
 ///

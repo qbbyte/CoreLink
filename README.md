@@ -22,8 +22,8 @@ src/
   main.ts               挂载入口，按顺序引入设计令牌与全局样式
   App.vue               主网格（48 / 260 / 1fr / 380，行 36 / 1fr / 200 / 24）
   types/index.ts        前后端共享类型（SessionMeta / RemoteEntry / TransferTask / ForwardRule…）
-  api/                  27 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
-    ssh.ts sftp.ts forward.ts sysmon.ts session.ts credential.ts local.ts
+  api/                  28 个 Tauri 命令的薄封装，命令名与参数名只出现在这里
+    ssh.ts sftp.ts forward.ts sysmon.ts ports.ts session.ts credential.ts local.ts
   stores/               状态与行为，全部单向依赖 state.ts
     state.ts            唯一的 reactive 单例
     persist.ts          localStorage 读写（主题 / 字体 / 脚本）
@@ -32,6 +32,7 @@ src/
     sftp.ts             远端目录浏览与上传下载发起
     forward.ts          端口转发规则（-L / -D）的镜像与操作
     sysmon.ts           资源采样轮询，仅在资源页可见时运行
+    ports.ts            端口占用扫描，进面板拉一次、之后 10 秒一轮
     transfer.ts         sftp:progress 事件与传输队列
     credential.ts       系统凭据库
     format.ts           大小 / 速度 / 时间格式化
@@ -54,6 +55,7 @@ src/
     settings/           设置三页（外观 / 登录 / 数据）与共用样式
     sftp/               SFTP 子组件与三个 composable（路径条、文件操作、拖拽）、文本预览、端口转发面板
     sys/                资源卡片、SVG 圆环、监控页
+    ports/              端口占用列表
     terminal/           终端子组件与五个 composable（xterm 实例、连接、菜单、搜索、拖拽）
 src-tauri/
   src/main.rs           二进制入口，调用 lib::run
@@ -62,8 +64,8 @@ src-tauri/
   src/error.rs          AppError（thiserror 派生）+ 手写序列化契约
   src/events.rs         EventSink 端口与事件负载
   src/adapters/         EventSink 的 Tauri 实现，唯一接触 AppHandle 的地方
-  src/commands/         27 个命令的薄壳，按领域拆成九个文件
-  src/domain/           ssh（含 forward / proxy / sftp）/ sysmon / sessions / creds / localfs，纯逻辑、可单测
+  src/commands/         28 个命令的薄壳，按领域拆成十个文件
+  src/domain/           ssh（含 forward / proxy / sftp）/ sysmon / ports / sessions / creds / localfs，纯逻辑、可单测
 ```
 
 Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件通过 `EventSink` 端口回调，
@@ -100,6 +102,7 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 - **端口转发（`-L` / `-D`）**：SFTP 工具栏的箭头按钮打开转发面板。本地转发把 `127.0.0.1:8080` 映射到远端视角的 `db:3306`，动态转发在本地开一个 SOCKS5 端口，浏览器/数据库客户端配上去就能访问远端内网。默认只绑 `127.0.0.1`，绑 `0.0.0.0` 会提示暴露风险；规则跑在 Rust 侧，断开连接时自动停掉、端口立即释放，重复开同一端口会明确报「已被占用」。
 - **经由代理 / 跳板机**：会话编辑里可指定连接途径 —— ① SOCKS5 前置代理（无认证）；② 跳板机（先登一台，再从它 `direct-tcpip` 到目标）。三者共用同一套握手、认证与 TOFU 校验，目标机指纹仍按它自己的 `known_hosts` 记录校验；跳板机密码不写进 `sessions.json`，勾「记住」后同一套系统凭据库存取。
 - **远端资源监控**：底部抽屉的「资源监控」页显示负载 / CPU / 内存 / 磁盘四张卡片，右侧 SVG 圆环按 80% / 92% 分档变色（绿 → 黄 → 红），下方一行给出前三个吃 CPU 的进程、实时收发速率与开机时长。数据全部来自远端 `/proc`，一条 `exec` 复合命令读完，不需要在服务器装 agent；只在面板打开时每 2 秒采一次，关掉即停。CPU 与网卡是累计量，靠相邻两次做差算占比，首次采样用开机平均值、速率为 0。仅支持 Linux，非 Linux 明确显示"不支持"而不填零值；容器内的 `/proc/meminfo` 是宿主机视图，暂不校正。
+- **端口占用**：抽屉的「端口占用」页列出远端正在监听的端口，按端口号排序，可按 TCP / UDP 过滤，支持手动刷新（默认 10 秒一轮）。优先用 `ss -tulnp`，没有 `ss` 退回 `netstat -tulnp`，两者都没有时明确提示，不返回空列表冒充"没有端口"。IPv4 与 IPv6 的同一条监听合并成一行，通配地址统一显示 `*`。进程名需要 root 才能看全，普通用户下工具条会提示「进程名需 root」，而不是把 `—` 当成没有进程。
 
 本版本**不含任何演示数据**：会话、文件列表、传输队列初始均为空，全部由真实操作产生。
 

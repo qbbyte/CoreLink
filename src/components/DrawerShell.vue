@@ -11,6 +11,7 @@ import { computed } from "vue";
 import { ChevronDown } from "lucide-vue-next";
 
 import { store } from "../store";
+import PortPanel from "./ports/PortPanel.vue";
 import SysPanel from "./sys/SysPanel.vue";
 import TransferDrawer from "./TransferDrawer.vue";
 
@@ -38,6 +39,13 @@ const running = computed(
       >
         资源监控
       </button>
+      <button
+        class="tab"
+        :class="{ on: tab === 'ports' }"
+        @click="store.ui.drawerTab = 'ports'"
+      >
+        端口占用
+      </button>
       <span class="grow"></span>
       <button class="fold" title="收起（Ctrl+J）" @click="store.ui.drawerOpen = false">
         <ChevronDown :size="14" :stroke-width="1.5" />
@@ -45,7 +53,8 @@ const running = computed(
     </div>
 
     <TransferDrawer v-if="tab === 'transfer'" class="pane" embedded />
-    <SysPanel v-else class="pane" />
+    <SysPanel v-else-if="tab === 'sys'" class="pane" />
+    <PortPanel v-else class="pane" />
   </section>
 </template>
 

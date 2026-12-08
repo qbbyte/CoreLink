@@ -11,6 +11,7 @@ import type {
   ConnStatus,
   FilePreviewState,
   ForwardRule,
+  PortEntry,
   RemoteEntry,
   SessionMeta,
   SysStats,
@@ -88,13 +89,22 @@ export const store = reactive({
     error: "",
   },
 
+  /** 端口占用。刷新节奏比资源慢，进面板拉一次、之后 10 秒一轮。 */
+  ports: {
+    entries: [] as PortEntry[],
+    source: "",
+    limited: false,
+    error: "",
+    loading: false,
+  },
+
   ui: {
     newSessionOpen: false,
     editing: null as SessionMeta | null,
     settingsOpen: false,
     drawerOpen: true,
     /** 抽屉当前显示哪一页 */
-    drawerTab: "transfer" as "transfer" | "sys",
+    drawerTab: "transfer" as "transfer" | "sys" | "ports",
     /** 递增即请求侧栏聚焦搜索框 */
     searchFocusTick: 0,
     /** 终端配色：只有终端区跟着变，其余 UI 始终浅色 */

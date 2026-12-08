@@ -13,6 +13,7 @@ pub mod credential;
 pub mod forward;
 pub mod host;
 pub mod local_fs;
+pub mod ports;
 pub mod session;
 pub mod sftp;
 pub mod ssh;

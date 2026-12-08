@@ -53,6 +53,13 @@ pub const FORWARD_BIND_HOST: &str = "127.0.0.1";
 /// 超过这个时间说明链路或远端出了问题，宁可报错也不要让面板一直转圈。
 pub const SYSMON_TIMEOUT: Duration = Duration::from_secs(6);
 
+/// 端口扫描的超时。`ss -p` 要遍历 `/proc/*/fd`，机器忙时比采样慢一些。
+pub const PORT_SCAN_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// 单次 `exec` 收集输出的上限。采样与端口扫描都只是几十 KB，
+/// 设个硬上限是为了防止远端命令写错把内存吃满。
+pub const MAX_EXEC_BYTES: usize = 512 * 1024;
+
 // ---------------------------------------------------------------- 本地存储
 
 /// 应用数据目录名（`%APPDATA%\coreLink`、`~/.local/share/coreLink` 等）。

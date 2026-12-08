@@ -246,3 +246,28 @@ export interface SysStats {
   netTx: number;
   procs: ProcStat[];
 }
+
+/** 一条监听端口的占用记录。 */
+export interface PortEntry {
+  /** tcp / tcp6 / udp / udp6 */
+  proto: string;
+  /** 绑定地址，通配统一成 `*` */
+  addr: string;
+  port: number;
+  /** LISTEN / UNCONN */
+  state: string;
+  /** 进程名；无权限或拿不到时为空 */
+  process: string;
+  /** 0 表示未知 */
+  pid: number;
+}
+
+/** `port_list` 的返回值。 */
+export interface PortList {
+  entries: PortEntry[];
+  /** 实际使用的命令：ss / netstat；空串表示两者都没有 */
+  source: string;
+  /** 进程名是否因权限不足而缺失 */
+  limited: boolean;
+  error: string;
+}

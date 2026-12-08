@@ -27,6 +27,7 @@ pub fn run() {
             commands::forward::forward_stop,
             commands::forward::forward_list,
             commands::sysmon::sysmon_snapshot,
+            commands::ports::port_list,
             commands::host::known_hosts_path,
             commands::host::forget_host,
             commands::sftp::sftp_status,

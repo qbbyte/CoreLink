@@ -22,6 +22,7 @@ export * from "./session";
 export * from "./sftp";
 export * from "./forward";
 export * from "./sysmon";
+export * from "./ports";
 export * from "./transfer";
 export * from "./credential";
 export * from "./format";
@@ -32,6 +33,8 @@ export type {
   ForwardKind,
   ForwardRule,
   LocalFileInfo,
+  PortEntry,
+  PortList,
   ProcStat,
   ProxyConfig,
   RemoteEntry,

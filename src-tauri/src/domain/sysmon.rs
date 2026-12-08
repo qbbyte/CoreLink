@@ -15,13 +15,11 @@
 
 use std::time::Instant;
 
-use russh::ChannelMsg;
 use serde::Serialize;
-use tokio::time::timeout;
 
 use crate::config::SYSMON_TIMEOUT;
-use crate::domain::ssh::SshState;
-use crate::error::{AppError, AppResult};
+use crate::domain::ssh::{exec_collect, SshState};
+use crate::error::AppResult;
 
 /// 一条复合命令取全部指标。分节标记用 `@name`，解析时按行切段，
 /// 比固定行号稳，也不依赖 `awk`/`sed` 是否存在。
@@ -119,7 +117,7 @@ struct Raw {
 ///
 /// 会话已断开、通道打不开、远端命令执行失败，或超过 `SYSMON_TIMEOUT` 没有回包。
 pub(crate) async fn snapshot(state: &SshState, id: &str) -> AppResult<SysStats> {
-    let raw_text = run(state, id).await?;
+    let raw_text = exec_collect(state, id, SAMPLE_CMD, SYSMON_TIMEOUT).await?;
     let raw = parse(&raw_text);
     // 取走并清空上次样本：算完再写回，天然串行，不必额外加锁
     let prev = state.take_prev_sample(id);
@@ -127,39 +125,6 @@ pub(crate) async fn snapshot(state: &SshState, id: &str) -> AppResult<SysStats> 
     let (result, next) = finish(&raw, prev, now);
     state.set_prev_sample(id, next);
     Ok(result)
-}
-
-/// 开通道、执行复合命令、收集输出。
-async fn run(state: &SshState, id: &str) -> AppResult<String> {
-    let handle = state.handle(id)?;
-    let mut channel = handle
-        .channel_open_session()
-        .await
-        .map_err(|e| AppError::other(format!("打开采样通道失败：{e}")))?;
-
-    channel
-        .exec(true, SAMPLE_CMD)
-        .await
-        .map_err(|e| AppError::other(format!("执行采样命令失败：{e}")))?;
-
-    let mut out: Vec<u8> = Vec::with_capacity(8 * 1024);
-    let collect = async {
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                    out.extend_from_slice(&data);
-                }
-                ChannelMsg::Eof | ChannelMsg::Close => break,
-                _ => {}
-            }
-        }
-    };
-
-    timeout(SYSMON_TIMEOUT, collect)
-        .await
-        .map_err(|_| AppError::other("采样超时：远端没有在预期时间内返回数据"))?;
-
-    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// 按 `@section` 标记切段解析。
