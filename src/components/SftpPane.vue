@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
@@ -165,6 +165,8 @@ function flashPathErr(msg: string) {
 function startPathEdit() {
   pathEdit.value = pathDraft || store.sftp.remotePath || "/";
   pathErr.value = "";
+  histOpen.value = pathHistory.value.length > 0;
+  histIdx.value = -1;
   nextTick(() => {
     pathInput.value?.focus();
     pathInput.value?.select();
@@ -210,6 +212,8 @@ function normalizeRemote(raw: string): string | null {
 async function commitPath() {
   const raw = pathEdit.value;
   pathEdit.value = null;
+  histOpen.value = false;
+  histIdx.value = -1;
   if (raw === null) return;
   const target = normalizeRemote(raw);
   if (!target) {
@@ -224,6 +228,75 @@ async function commitPath() {
 
 function cancelPath() {
   pathEdit.value = null;
+  histOpen.value = false;
+  histIdx.value = -1;
+}
+
+/* ---------------- 路径历史 ---------------- */
+
+const PATH_HISTORY_KEY = "corelink.pathHistory";
+const PATH_HISTORY_MAX = 12;
+
+function readPathHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(PATH_HISTORY_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((x): x is string => typeof x === "string" && x.startsWith("/"))
+      .slice(0, PATH_HISTORY_MAX);
+  } catch {
+    return [];
+  }
+}
+
+const pathHistory = ref<string[]>(readPathHistory());
+const histOpen = ref(false);
+const histIdx = ref(-1);
+
+/** 只记真正打开成功过的目录：remotePath 变化即入栈 */
+watch(
+  () => store.sftp.remotePath,
+  (p) => {
+    if (!p) return;
+    const next = [p, ...pathHistory.value.filter((x) => x !== p)].slice(0, PATH_HISTORY_MAX);
+    pathHistory.value = next;
+    try {
+      localStorage.setItem(PATH_HISTORY_KEY, JSON.stringify(next));
+    } catch {
+      // 存不下不影响跳转
+    }
+  }
+);
+
+const histList = computed(() => {
+  const q = (pathEdit.value ?? "").trim().toLowerCase();
+  const list = pathHistory.value;
+  if (!q) return list.slice(0, 8);
+  return list.filter((p) => p.toLowerCase().includes(q)).slice(0, 8);
+});
+
+function pickHistory(p: string) {
+  pathDraft = "";
+  pathEdit.value = p;
+  histOpen.value = false;
+  histIdx.value = -1;
+  commitPath();
+}
+
+function onPathEnter() {
+  const item = histList.value[histIdx.value];
+  if (histOpen.value && histIdx.value >= 0 && item) {
+    pickHistory(item);
+    return;
+  }
+  commitPath();
+}
+
+function moveHist(d: number) {
+  const n = histList.value.length;
+  if (!histOpen.value || !n) return;
+  histIdx.value = (histIdx.value + d + n) % n;
 }
 
 /** 显式接管 Ctrl+V：不依赖 WebView2 的默认粘贴行为，粘贴即整体替换整条路径 */
@@ -420,10 +493,13 @@ function iconOf(e: { dir: boolean; name: string }) {
           class="path-input"
           spellcheck="false"
           placeholder="/var/log"
-          @keydown.enter.prevent="commitPath"
+          @keydown.enter.prevent="onPathEnter"
           @keydown.esc.prevent="cancelPath"
+          @keydown.down.prevent="moveHist(1)"
+          @keydown.up.prevent="moveHist(-1)"
           @keydown.ctrl.v.prevent="pasteIntoPath"
           @keydown.meta.v.prevent="pasteIntoPath"
+          @focus="histOpen = histList.length > 0"
           @blur="commitPath"
         />
         <template v-else>
@@ -447,6 +523,21 @@ function iconOf(e: { dir: boolean; name: string }) {
             </button>
           </div>
         </template>
+      </div>
+
+      <!-- 最近跳转过的目录，点一下直达；上下键选择，回车确认 -->
+      <div v-if="pathEdit !== null && histOpen && histList.length" class="path-hist">
+        <button
+          v-for="(h, i) in histList"
+          :key="h"
+          class="path-hist-i"
+          :class="{ on: i === histIdx }"
+          @mousedown.prevent="pickHistory(h)"
+          @mouseenter="histIdx = i"
+        >
+          <Folder :size="11" :stroke-width="1.5" />
+          <span class="ellipsis">{{ h }}</span>
+        </button>
       </div>
 
       <div v-if="pathErr && pathEdit === null" class="path-err">{{ pathErr }}</div>
@@ -842,6 +933,44 @@ function iconOf(e: { dir: boolean; name: string }) {
   color: var(--c-danger);
   background: var(--c-danger-soft);
   border-bottom: 1px solid var(--c-border-subtle);
+}
+
+/* 路径历史：浮在列表上方，不挤占行高。32px 工具栏 + 26px 路径条 */
+.sftp {
+  position: relative;
+}
+.path-hist {
+  position: absolute;
+  top: 58px;
+  left: var(--pad-panel-x);
+  right: var(--pad-panel-x);
+  z-index: 20;
+  padding: 4px;
+  max-height: 236px;
+  overflow-y: auto;
+  background: var(--c-bg-surface);
+  border: 1px solid var(--c-border-subtle);
+  border-radius: 8px;
+  box-shadow:
+    0 12px 28px rgba(18, 28, 45, 0.14),
+    0 2px 6px rgba(18, 28, 45, 0.06);
+}
+.path-hist-i {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: var(--fs-12);
+  font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+  color: var(--c-text-secondary);
+  text-align: left;
+}
+.path-hist-i.on {
+  background: var(--c-accent-soft);
+  color: var(--c-text-primary);
 }
 .path-input {
   flex: 1 1 auto;
