@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 拖拽落点确认：目标目录在松手时定格，确认后才真正写远端。
- * 文件夹与不存在的项会被跳过，这里如实说明，避免用户以为全都传上去了。
+ * 文件夹会整棵上传，这里说明清楚，避免用户以为只传了顶层。
  */
 
 import { computed } from "vue";
@@ -18,8 +18,10 @@ const emit = defineEmits<{
   cancel: [];
 }>();
 
-const files = computed(() => props.pending.items.filter((i) => !i.dir));
-const dirs = computed(() => props.pending.items.filter((i) => i.dir));
+/** 找不到的路径不参与计数，也不会被上传 */
+const valid = computed(() => props.pending.items.filter((i) => i.exists));
+const files = computed(() => valid.value.filter((i) => !i.dir));
+const dirs = computed(() => valid.value.filter((i) => i.dir));
 const total = computed(() => files.value.reduce((s, i) => s + i.size, 0));
 </script>
 
@@ -48,16 +50,19 @@ const total = computed(() => files.value.reduce((s, i) => s + i.size, 0));
             </li>
           </ul>
 
-          <p class="cf-note drop-sum">共 {{ files.length }} 个文件 · {{ fmtSize(total) }}</p>
-          <p v-if="dirs.length" class="cf-note drop-warn">
-            {{ dirs.length }} 个文件夹暂不支持上传，会被跳过（可先压缩成 zip）。
+          <p class="cf-note drop-sum">
+            {{ files.length }} 个文件<template v-if="files.length"> · {{ fmtSize(total) }}</template>
+            <template v-if="dirs.length">、{{ dirs.length }} 个文件夹</template>
           </p>
-          <p v-if="!files.length" class="cf-note drop-warn">没有可上传的文件。</p>
+          <p v-if="dirs.length" class="cf-note drop-sum">
+            文件夹会连同子目录一起上传，体积按实际传输字节累计。
+          </p>
+          <p v-if="!valid.length" class="cf-note drop-warn">没有可上传的项。</p>
         </div>
         <div class="cf-foot">
           <button class="mini-btn" @click="emit('cancel')">取消</button>
-          <button class="mini-btn primary" :disabled="!files.length" @click="emit('confirm')">
-            上传 {{ files.length }} 个文件
+          <button class="mini-btn primary" :disabled="!valid.length" @click="emit('confirm')">
+            上传 {{ valid.length }} 项
           </button>
         </div>
       </div>

@@ -190,6 +190,13 @@ export async function pickAndUpload() {
   await uploadPaths(paths);
 }
 
+/** 整目录上传。系统对话框不支持文件和目录混选，所以单独一个入口。 */
+export async function pickAndUploadDir() {
+  const picked = await open({ directory: true, title: "选择要上传的文件夹" });
+  if (!picked) return;
+  await uploadPaths([String(picked)]);
+}
+
 /** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */
 export async function uploadPaths(paths: string[]) {
   const id = store.conn.sessionId;

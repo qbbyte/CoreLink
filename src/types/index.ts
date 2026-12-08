@@ -153,6 +153,10 @@ export interface TransferTask {
   target: string;
   size: number;
   transferred: number;
+  /** 本任务的文件数：单文件为 1，整目录为递归后的总数 */
+  files: number;
+  /** 已传完的文件数 */
+  doneFiles: number;
   /** 前端按时间差算出的瞬时速度，字节/秒 */
   speed: number;
   status: TransferStatus;
@@ -167,6 +171,8 @@ export interface TransferProgressEvent {
   target: string;
   size: number;
   transferred: number;
+  files: number;
+  doneFiles: number;
   status: TransferStatus;
   error: string | null;
 }

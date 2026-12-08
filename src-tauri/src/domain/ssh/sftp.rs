@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::SeekFrom;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -403,6 +403,128 @@ pub(crate) async fn read_chunk(
     })
 }
 
+// ---------------------------------------------------------------- 目录树
+
+/// 单次目录传输的文件数上限。误把 `node_modules` 拖进来时及时止损，
+/// 而不是等半小时才发现传了几万个无关文件。
+const MAX_TREE_FILES: usize = 20_000;
+
+/// 相对根目录的一个文件。
+struct TreeItem {
+    /// 相对路径，统一用 `/` 分隔，接远端路径时直接拼
+    rel: String,
+    /// 源路径：上传是本地绝对路径，下载是远端绝对路径
+    src: String,
+}
+
+#[derive(Default)]
+struct Tree {
+    files: Vec<TreeItem>,
+    /// 子目录的相对路径；空目录靠它保留结构
+    dirs: Vec<String>,
+    total: u64,
+}
+
+fn tree_limit() -> AppError {
+    format!("目录内文件超过 {MAX_TREE_FILES} 个，已中止（可先打包成压缩包再传）").into()
+}
+
+fn child_rel(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_string()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+/// 遍历本地目录。符号链接一律跳过：既避免环，也避免把链接目标当普通文件多复制一份。
+fn walk_local(root: &Path) -> AppResult<Tree> {
+    let mut tree = Tree::default();
+    let mut stack = vec![(root.to_path_buf(), String::new())];
+
+    while let Some((abs, rel)) = stack.pop() {
+        let rd = std::fs::read_dir(&abs)
+            .map_err(|e| format!("读取本地目录 {} 失败：{e}", abs.display()))?;
+        for ent in rd {
+            let ent = ent.map_err(|e| format!("读取本地目录 {} 失败：{e}", abs.display()))?;
+            let ft = ent
+                .file_type()
+                .map_err(|e| format!("读取 {} 的类型失败：{e}", ent.path().display()))?;
+            if ft.is_symlink() {
+                continue;
+            }
+            let child = child_rel(&rel, &ent.file_name().to_string_lossy());
+            if ft.is_dir() {
+                tree.dirs.push(child.clone());
+                stack.push((ent.path(), child));
+            } else if ft.is_file() {
+                tree.total += ent.metadata().map_or(0, |m| m.len());
+                tree.files.push(TreeItem {
+                    rel: child,
+                    src: ent.path().display().to_string(),
+                });
+                if tree.files.len() > MAX_TREE_FILES {
+                    return Err(tree_limit());
+                }
+            }
+        }
+    }
+
+    Ok(tree)
+}
+
+/// 遍历远端目录。用显式栈而不是递归 —— async 递归要 `Box::pin`，这里没必要。
+async fn walk_remote(sftp: &SftpSession, root: &str) -> AppResult<Tree> {
+    let mut tree = Tree::default();
+    let mut stack = vec![(root.to_string(), String::new())];
+
+    while let Some((abs, rel)) = stack.pop() {
+        let rd = sftp
+            .read_dir(abs.clone())
+            .await
+            .map_err(|e| format!("读取远端目录 {abs} 失败：{e}"))?;
+        for e in rd {
+            let name = e.file_name().clone();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let meta = e.metadata();
+            let ft = meta.file_type();
+            if ft.is_symlink() {
+                continue;
+            }
+            let child = child_rel(&rel, &name);
+            let child_abs = join_remote(&abs, &name);
+            if ft.is_dir() {
+                tree.dirs.push(child.clone());
+                stack.push((child_abs, child));
+            } else {
+                tree.total += meta.size.unwrap_or(0);
+                tree.files.push(TreeItem {
+                    rel: child,
+                    src: child_abs,
+                });
+                if tree.files.len() > MAX_TREE_FILES {
+                    return Err(tree_limit());
+                }
+            }
+        }
+    }
+
+    Ok(tree)
+}
+
+/// 建远端目录，已存在直接跳过 —— 整目录重传时不该因为根目录还在就失败。
+async fn ensure_dir(sftp: &SftpSession, path: &str) -> AppResult<()> {
+    if matches!(sftp.try_exists(path).await, Ok(true)) {
+        return Ok(());
+    }
+    sftp.create_dir(path.to_string())
+        .await
+        .map_err(|e| format!("创建远端目录 {path} 失败：{e}"))?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------- 传输
 
 fn register(tid: &str) -> Arc<AtomicBool> {
@@ -448,7 +570,76 @@ pub(crate) async fn check_conflict(
     Ok(hit)
 }
 
-/// 上传本地文件到远端目录（同一批串行，单个任务一个进度条）。
+/// 收尾：成功按 `size` 补满（有的服务端报的大小偏小），失败保留最后发出去的进度。
+fn report(sink: &Arc<dyn EventSink>, prog: TransferProgress, result: &AppResult<()>) {
+    match result {
+        Ok(()) => sink.transfer(TransferProgress {
+            transferred: prog.size,
+            done_files: prog.files,
+            status: "done".into(),
+            ..prog
+        }),
+        Err(e) => sink.transfer(TransferProgress {
+            status: "failed".into(),
+            error: Some(e.to_string()),
+            ..prog
+        }),
+    }
+}
+
+/// 还没走到进度条就失败（遍历目录出错之类），也得让抽屉里出现一条红色任务。
+fn emit_fail(
+    sink: &Arc<dyn EventSink>,
+    tid: &str,
+    name: &str,
+    dir: &str,
+    target: &str,
+    error: &AppError,
+) {
+    sink.transfer(TransferProgress {
+        tid: tid.to_string(),
+        name: name.to_string(),
+        dir: dir.to_string(),
+        target: target.to_string(),
+        size: 0,
+        transferred: 0,
+        files: 0,
+        done_files: 0,
+        status: "failed".into(),
+        error: Some(error.to_string()),
+    });
+}
+
+fn progress_of(
+    tid: &str,
+    name: &str,
+    dir: &str,
+    target: String,
+    size: u64,
+    files: u32,
+) -> TransferProgress {
+    TransferProgress {
+        tid: tid.to_string(),
+        name: name.to_string(),
+        dir: dir.to_string(),
+        target,
+        size,
+        transferred: 0,
+        files,
+        done_files: 0,
+        status: "running".into(),
+        error: None,
+    }
+}
+
+fn file_count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// 上传本地文件或整个目录到远端目录。
+///
+/// 每个顶层条目对应一个任务：文件是一条进度条，目录是整棵树传完才算一条 ——
+/// 否则几百个文件会瞬间刷满抽屉，反而看不出整体的进度。
 pub(crate) fn upload(
     sink: Arc<dyn EventSink>,
     state: &SshState,
@@ -468,83 +659,17 @@ pub(crate) fn upload(
         let sink = sink.clone();
         let remote_dir = remote_dir.clone();
         let name = base_name(&local);
+        let path = PathBuf::from(&local);
 
         tokio::spawn(async move {
-            let path = PathBuf::from(&local);
-            let total = tokio::fs::metadata(&path).await.map_or(0, |m| m.len());
-            let remote = join_remote(&remote_dir, &name);
+            let is_dir = tokio::fs::metadata(&path)
+                .await
+                .is_ok_and(|m| m.is_dir());
 
-            let base = TransferProgress {
-                tid: tid.clone(),
-                name: name.clone(),
-                dir: "up".into(),
-                target: remote.clone(),
-                size: total,
-                transferred: 0,
-                status: "running".into(),
-                error: None,
-            };
-            sink.transfer(base.clone());
-
-            let result: AppResult<()> = async {
-                let mut src = tokio::fs::File::open(&path)
-                    .await
-                    .map_err(|e| format!("打开本地文件失败：{e}"))?;
-                let mut dst = sftp
-                    .create(remote.as_str())
-                    .await
-                    .map_err(|e| format!("创建远端文件失败：{e}"))?;
-
-                let mut buf = vec![0u8; TRANSFER_CHUNK];
-                let mut done: u64 = 0;
-                let mut last = Instant::now();
-                loop {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err("已取消".into());
-                    }
-                    let n = src
-                        .read(&mut buf)
-                        .await
-                        .map_err(|e| format!("读取本地文件失败：{e}"))?;
-                    if n == 0 {
-                        break;
-                    }
-                    dst.write_all(&buf[..n])
-                        .await
-                        .map_err(|e| format!("写入远端失败：{e}"))?;
-                    done += n as u64;
-                    if last.elapsed() >= TRANSFER_TICK {
-                        last = Instant::now();
-                        sink.transfer(
-                            TransferProgress {
-                                transferred: done,
-                                ..base.clone()
-                            },
-                        );
-                    }
-                }
-                dst.shutdown()
-                    .await
-                    .map_err(|e| format!("关闭远端文件失败：{e}"))?;
-                Ok(())
-            }
-            .await;
-
-            match result {
-                Ok(()) => sink.transfer(
-                    TransferProgress {
-                        transferred: total,
-                        status: "done".into(),
-                        ..base
-                    },
-                ),
-                Err(e) => sink.transfer(
-                    TransferProgress {
-                        status: "failed".into(),
-                        error: Some(e.to_string()),
-                        ..base
-                    },
-                ),
+            if is_dir {
+                upload_tree(&sink, &sftp, &path, &remote_dir, &name, &tid, &cancel).await;
+            } else {
+                upload_one(&sink, &sftp, &path, &remote_dir, &name, &tid, &cancel).await;
             }
             finish(&tid);
         });
@@ -553,7 +678,150 @@ pub(crate) fn upload(
     Ok(tids)
 }
 
-/// 下载远端文件到本地目录。
+async fn upload_one(
+    sink: &Arc<dyn EventSink>,
+    sftp: &SftpSession,
+    path: &Path,
+    remote_dir: &str,
+    name: &str,
+    tid: &str,
+    cancel: &AtomicBool,
+) {
+    let total = tokio::fs::metadata(path).await.map_or(0, |m| m.len());
+    let remote = join_remote(remote_dir, name);
+    let mut prog = progress_of(tid, name, "up", remote.clone(), total, 1);
+    sink.transfer(prog.clone());
+
+    let result: AppResult<()> = async {
+        let mut src = tokio::fs::File::open(path)
+            .await
+            .map_err(|e| format!("打开本地文件失败：{e}"))?;
+        let mut dst = sftp
+            .create(remote.as_str())
+            .await
+            .map_err(|e| format!("创建远端文件失败：{e}"))?;
+
+        let mut buf = vec![0u8; TRANSFER_CHUNK];
+        let mut done: u64 = 0;
+        let mut last = Instant::now();
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消".into());
+            }
+            let n = src
+                .read(&mut buf)
+                .await
+                .map_err(|e| format!("读取本地文件失败：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            dst.write_all(&buf[..n])
+                .await
+                .map_err(|e| format!("写入远端失败：{e}"))?;
+            done += n as u64;
+            if last.elapsed() >= TRANSFER_TICK {
+                last = Instant::now();
+                prog.transferred = done;
+                sink.transfer(prog.clone());
+            }
+        }
+        dst.shutdown()
+            .await
+            .map_err(|e| format!("关闭远端文件失败：{e}"))?;
+        Ok(())
+    }
+    .await;
+
+    report(sink, prog, &result);
+}
+
+async fn upload_tree(
+    sink: &Arc<dyn EventSink>,
+    sftp: &SftpSession,
+    root: &Path,
+    remote_dir: &str,
+    name: &str,
+    tid: &str,
+    cancel: &AtomicBool,
+) {
+    let remote = join_remote(remote_dir, name);
+
+    // 遍历是同步 IO，放到阻塞线程里做，别占着执行器
+    let walk_root = root.to_path_buf();
+    let tree = match tokio::task::spawn_blocking(move || walk_local(&walk_root)).await {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => return emit_fail(sink, tid, name, "up", &remote, &e),
+        Err(_) => return emit_fail(sink, tid, name, "up", &remote, &"遍历本地目录时出错".into()),
+    };
+
+    let mut prog = progress_of(tid, name, "up", remote.clone(), tree.total, file_count(tree.files.len()));
+    sink.transfer(prog.clone());
+
+    let result: AppResult<()> = async {
+        // 先把目录骨架建好，空目录才能原样保留
+        ensure_dir(sftp, &remote).await?;
+        for d in &tree.dirs {
+            ensure_dir(sftp, &join_remote(&remote, d)).await?;
+        }
+
+        let mut buf = vec![0u8; TRANSFER_CHUNK];
+        let mut done: u64 = 0;
+        let mut last = Instant::now();
+        for (i, f) in tree.files.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消".into());
+            }
+            let dst_path = join_remote(&remote, &f.rel);
+            let mut src = tokio::fs::File::open(&f.src)
+                .await
+                .map_err(|e| format!("打开 {} 失败：{e}", f.rel))?;
+            let mut dst = sftp
+                .create(dst_path.as_str())
+                .await
+                .map_err(|e| format!("创建远端 {} 失败：{e}", f.rel))?;
+
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("已取消".into());
+                }
+                let n = src
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| format!("读取 {} 失败：{e}", f.rel))?;
+                if n == 0 {
+                    break;
+                }
+                dst.write_all(&buf[..n])
+                    .await
+                    .map_err(|e| format!("写入远端 {} 失败：{e}", f.rel))?;
+                done += n as u64;
+                if last.elapsed() >= TRANSFER_TICK {
+                    last = Instant::now();
+                    prog.transferred = done;
+                    prog.done_files = file_count(i);
+                    sink.transfer(prog.clone());
+                }
+            }
+            dst.shutdown()
+                .await
+                .map_err(|e| format!("关闭远端 {} 失败：{e}", f.rel))?;
+        }
+        Ok(())
+    }
+    .await;
+
+    report(sink, prog, &result);
+}
+
+/// 下载落点：本地路径、显示名、远端声明的大小。
+#[derive(Clone, Copy)]
+struct Dest<'a> {
+    path: &'a Path,
+    name: &'a str,
+    size: u64,
+}
+
+/// 下载远端文件或整个目录到本地目录。目录同样合成一条任务。
 pub(crate) fn download(
     sink: Arc<dyn EventSink>,
     state: &SshState,
@@ -576,87 +844,175 @@ pub(crate) fn download(
 
         tokio::spawn(async move {
             let target = PathBuf::from(&local_dir).join(&name);
-
-            let size = match sftp.metadata(remote.as_str()).await {
-                Ok(m) => m.size.unwrap_or(0),
-                Err(_) => 0,
-            };
-
-            let base = TransferProgress {
-                tid: tid.clone(),
-                name: name.clone(),
-                dir: "down".into(),
-                target: target.display().to_string(),
+            // 一次 stat 兼看类型与大小；失败按文件处理，具体错误留给传输阶段报
+            let meta = sftp.metadata(remote.as_str()).await.ok();
+            let is_dir = meta.as_ref().is_some_and(|m| m.file_type().is_dir());
+            let size = meta.as_ref().and_then(|m| m.size).unwrap_or(0);
+            let dest = Dest {
+                path: &target,
+                name: &name,
                 size,
-                transferred: 0,
-                status: "running".into(),
-                error: None,
             };
-            sink.transfer(base.clone());
 
-            let result: AppResult<()> = async {
-                let mut src = sftp
-                    .open(remote.as_str())
-                    .await
-                    .map_err(|e| format!("打开远端文件失败：{e}"))?;
-                let mut dst = tokio::fs::File::create(&target)
-                    .await
-                    .map_err(|e| format!("创建本地文件失败：{e}"))?;
-
-                let mut buf = vec![0u8; TRANSFER_CHUNK];
-                let mut done: u64 = 0;
-                let mut last = Instant::now();
-                loop {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err("已取消".into());
-                    }
-                    let n = src
-                        .read(&mut buf)
-                        .await
-                        .map_err(|e| format!("读取远端失败：{e}"))?;
-                    if n == 0 {
-                        break;
-                    }
-                    dst.write_all(&buf[..n])
-                        .await
-                        .map_err(|e| format!("写入本地失败：{e}"))?;
-                    done += n as u64;
-                    if last.elapsed() >= TRANSFER_TICK {
-                        last = Instant::now();
-                        sink.transfer(
-                            TransferProgress {
-                                transferred: done,
-                                ..base.clone()
-                            },
-                        );
-                    }
-                }
-                dst.flush().await.ok();
-                Ok(())
-            }
-            .await;
-
-            match result {
-                Ok(()) => sink.transfer(
-                    TransferProgress {
-                        transferred: size,
-                        status: "done".into(),
-                        ..base
-                    },
-                ),
-                Err(e) => sink.transfer(
-                    TransferProgress {
-                        status: "failed".into(),
-                        error: Some(e.to_string()),
-                        ..base
-                    },
-                ),
+            if is_dir {
+                download_tree(&sink, &sftp, &remote, &dest, &tid, &cancel).await;
+            } else {
+                download_one(&sink, &sftp, &remote, &dest, &tid, &cancel).await;
             }
             finish(&tid);
         });
     }
 
     Ok(tids)
+}
+
+async fn download_one(
+    sink: &Arc<dyn EventSink>,
+    sftp: &SftpSession,
+    remote: &str,
+    dest: &Dest<'_>,
+    tid: &str,
+    cancel: &AtomicBool,
+) {
+    let Dest {
+        path: target,
+        name,
+        size,
+    } = *dest;
+    let mut prog = progress_of(tid, name, "down", target.display().to_string(), size, 1);
+    sink.transfer(prog.clone());
+
+    let result: AppResult<()> = async {
+        let mut src = sftp
+            .open(remote)
+            .await
+            .map_err(|e| format!("打开远端文件失败：{e}"))?;
+        let mut out = tokio::fs::File::create(target)
+            .await
+            .map_err(|e| format!("创建本地文件失败：{e}"))?;
+
+        let mut buf = vec![0u8; TRANSFER_CHUNK];
+        let mut done: u64 = 0;
+        let mut last = Instant::now();
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消".into());
+            }
+            let n = src
+                .read(&mut buf)
+                .await
+                .map_err(|e| format!("读取远端失败：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])
+                .await
+                .map_err(|e| format!("写入本地失败：{e}"))?;
+            done += n as u64;
+            if last.elapsed() >= TRANSFER_TICK {
+                last = Instant::now();
+                prog.transferred = done;
+                sink.transfer(prog.clone());
+            }
+        }
+        out.flush().await.ok();
+        Ok(())
+    }
+    .await;
+
+    report(sink, prog, &result);
+}
+
+/// 相对路径拼到本地根下。按 `/` 逐段 join，避免 `a/b` 在 Windows 上被当成一个文件名。
+fn local_join(root: &Path, rel: &str) -> PathBuf {
+    rel.split('/').fold(root.to_path_buf(), |p, seg| p.join(seg))
+}
+
+async fn download_tree(
+    sink: &Arc<dyn EventSink>,
+    sftp: &SftpSession,
+    remote: &str,
+    dest: &Dest<'_>,
+    tid: &str,
+    cancel: &AtomicBool,
+) {
+    let Dest {
+        path: target,
+        name,
+        ..
+    } = *dest;
+    let tree = match walk_remote(sftp, remote).await {
+        Ok(t) => t,
+        Err(e) => {
+            let shown = target.display().to_string();
+            return emit_fail(sink, tid, name, "down", &shown, &e);
+        }
+    };
+
+    let mut prog = progress_of(
+        tid,
+        name,
+        "down",
+        target.display().to_string(),
+        tree.total,
+        file_count(tree.files.len()),
+    );
+    sink.transfer(prog.clone());
+
+    let result: AppResult<()> = async {
+        tokio::fs::create_dir_all(target)
+            .await
+            .map_err(|e| format!("创建本地目录 {} 失败：{e}", target.display()))?;
+        for d in &tree.dirs {
+            tokio::fs::create_dir_all(local_join(target, d))
+                .await
+                .map_err(|e| format!("创建本地目录 {d} 失败：{e}"))?;
+        }
+
+        let mut buf = vec![0u8; TRANSFER_CHUNK];
+        let mut done: u64 = 0;
+        let mut last = Instant::now();
+        for (i, f) in tree.files.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消".into());
+            }
+            let mut src = sftp
+                .open(f.src.as_str())
+                .await
+                .map_err(|e| format!("打开远端 {} 失败：{e}", f.rel))?;
+            let mut out = tokio::fs::File::create(local_join(target, &f.rel))
+                .await
+                .map_err(|e| format!("创建本地文件 {} 失败：{e}", f.rel))?;
+
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("已取消".into());
+                }
+                let n = src
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| format!("读取远端 {} 失败：{e}", f.rel))?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&buf[..n])
+                    .await
+                    .map_err(|e| format!("写入本地 {} 失败：{e}", f.rel))?;
+                done += n as u64;
+                if last.elapsed() >= TRANSFER_TICK {
+                    last = Instant::now();
+                    prog.transferred = done;
+                    prog.done_files = file_count(i);
+                    sink.transfer(prog.clone());
+                }
+            }
+            out.flush().await.ok();
+        }
+        Ok(())
+    }
+    .await;
+
+    report(sink, prog, &result);
 }
 
 #[cfg(test)]
@@ -696,5 +1052,42 @@ mod tests {
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
         bytes.extend_from_slice(b"plain ascii");
         assert_eq!(detect_encoding(&bytes).name(), "UTF-8");
+    }
+
+    #[test]
+    fn child_rel_has_no_leading_slash() {
+        assert_eq!(child_rel("", "a.txt"), "a.txt");
+        assert_eq!(child_rel("sub", "a.txt"), "sub/a.txt");
+    }
+
+    #[test]
+    fn local_join_splits_each_segment() {
+        let root = Path::new("/tmp/root");
+        assert_eq!(
+            local_join(root, "sub/deep/a.txt"),
+            root.join("sub").join("deep").join("a.txt")
+        );
+    }
+
+    #[test]
+    fn walks_local_tree_with_nested_dirs() {
+        let root = std::env::temp_dir().join(format!("corelink-walk-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::write(root.join("a.txt"), b"12345").unwrap();
+        std::fs::write(root.join("sub/b.txt"), b"abc").unwrap();
+        std::fs::write(root.join("sub/deep/c.bin"), [0u8; 10]).unwrap();
+
+        let tree = walk_local(&root).unwrap();
+        assert_eq!(tree.files.len(), 3);
+        assert_eq!(tree.total, 18);
+        // 空目录也要在清单里，否则下载出来的结构和远端不一致
+        assert_eq!(tree.dirs.len(), 3);
+
+        let mut rels: Vec<&str> = tree.files.iter().map(|f| f.rel.as_str()).collect();
+        rels.sort_unstable();
+        assert_eq!(rels, vec!["a.txt", "sub/b.txt", "sub/deep/c.bin"]);
+
+        std::fs::remove_dir_all(&root).ok();
     }
 }

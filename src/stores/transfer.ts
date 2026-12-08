@@ -45,6 +45,8 @@ export async function initTransferEvents() {
         target: p.target,
         size: p.size,
         transferred: p.transferred,
+        files: p.files,
+        doneFiles: p.doneFiles,
         speed: p.status === "running" ? speed : 0,
         status: p.status,
         error: p.error ?? undefined,

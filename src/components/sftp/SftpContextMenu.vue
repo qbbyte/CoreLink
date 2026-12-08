@@ -45,7 +45,12 @@ const emit = defineEmits<{
           <Copy :size="12" :stroke-width="1.5" />
           <span>复制路径</span>
         </button>
-        <button class="ctx-i" :disabled="!props.ready || props.menu.entry.dir" @click="emit('action', 'download')">
+        <button
+          class="ctx-i"
+          :disabled="!props.ready"
+          :title="props.menu.entry.dir ? '连同子目录一起下载' : '下载到本地目录'"
+          @click="emit('action', 'download')"
+        >
           <Download :size="12" :stroke-width="1.5" />
           <span>下载</span>
         </button>

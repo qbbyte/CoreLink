@@ -14,6 +14,7 @@ import {
   openPreview,
   pickAndDownload,
   pickAndUpload,
+  pickAndUploadDir,
   removeEntry,
   renameEntry,
   store,
@@ -114,15 +115,16 @@ export function useFileActions() {
   async function doDownload() {
     const e = selectedEntry.value;
     if (!e) return;
-    if (e.dir) {
-      store.sftp.error = "暂不支持下载目录，请进入目录逐个选择文件";
-      return;
-    }
     await pickAndDownload([e]);
   }
 
   async function doUpload() {
     await pickAndUpload();
+  }
+
+  /** 目录只能走系统对话框的目录模式 —— 文件名多选和目录单选不能混在一次调用里 */
+  async function doUploadDir() {
+    await pickAndUploadDir();
   }
 
   /** 右键先选中，菜单里的重命名/删除才有的放矢；坐标要夹在视口内 */
@@ -180,6 +182,7 @@ export function useFileActions() {
     doDelete,
     doDownload,
     doUpload,
+    doUploadDir,
     doView,
     openCtx,
     closeCtx,

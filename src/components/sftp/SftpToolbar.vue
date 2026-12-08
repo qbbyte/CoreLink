@@ -9,6 +9,7 @@ import {
   ArrowRightLeft,
   ArrowUpToLine,
   FolderPlus,
+  FolderUp,
   PencilLine,
   RefreshCw,
   Trash2,
@@ -22,6 +23,7 @@ defineProps<{
 
 const emit = defineEmits<{
   upload: [];
+  uploadDir: [];
   download: [];
   mkdir: [];
   rename: [];
@@ -38,6 +40,9 @@ const emit = defineEmits<{
     <span class="grow"></span>
     <button class="icon-btn" title="上传文件" :disabled="!ready" @click="emit('upload')">
       <ArrowUpToLine :size="13" :stroke-width="1.5" />
+    </button>
+    <button class="icon-btn" title="上传文件夹（含子目录）" :disabled="!ready" @click="emit('uploadDir')">
+      <FolderUp :size="13" :stroke-width="1.5" />
     </button>
     <button class="icon-btn" title="下载所选" :disabled="!ready || !hasSelection" @click="emit('download')">
       <ArrowDownToLine :size="13" :stroke-width="1.5" />

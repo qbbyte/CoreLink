@@ -44,6 +44,7 @@ const {
   doDelete,
   doDownload,
   doUpload,
+  doUploadDir,
   openCtx,
   closeCtx,
   ctxAction,
@@ -62,6 +63,7 @@ const editingValue = computed<EditingState>(
       :connected="connected"
       :has-selection="!!selectedEntry"
       @upload="doUpload"
+      @upload-dir="doUploadDir"
       @download="doDownload"
       @mkdir="startMkdir"
       @rename="startRename"

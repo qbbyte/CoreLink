@@ -29,6 +29,7 @@ pub struct PtyExit {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TransferProgress {
     pub tid: String,
     pub name: String,
@@ -38,6 +39,10 @@ pub struct TransferProgress {
     pub target: String,
     pub size: u64,
     pub transferred: u64,
+    /// 本任务的文件数：单文件为 1，整目录为递归后的总数
+    pub files: u32,
+    /// 已传完的文件数；进度条仍按字节走，这个只用来显示「3/12」
+    pub done_files: u32,
     pub status: String,
     /// 失败时的原因；成功为 null
     pub error: Option<String>,

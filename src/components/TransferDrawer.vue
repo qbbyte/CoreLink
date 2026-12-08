@@ -18,7 +18,8 @@ const runningCount = computed(
   () => store.transfers.filter((t) => t.status === "running").length
 );
 
-function pct(t: { size: number; transferred: number }) {
+function pct(t: { size: number; transferred: number; status: string }) {
+  if (t.status === "done") return 100;
   if (!t.size) return 0;
   return Math.min(100, Math.round((t.transferred / t.size) * 100));
 }
@@ -62,7 +63,13 @@ function cancelAll() {
           <span class="dir" :class="t.dir === 'up' ? 'dir-up' : 'dir-down'">
             <component :is="t.dir === 'up' ? ArrowUp : ArrowDown" :size="12" :stroke-width="1.5" />
           </span>
-          <span class="tname ellipsis">{{ t.name }}</span>
+          <span class="tname">
+            <span class="tname-t ellipsis">{{ t.name }}</span>
+            <!-- 整目录才显示文件计数，单文件多一个「1/1」反而碍眼 -->
+            <span v-if="t.files > 1" class="tcount tabular">
+              {{ Math.min(t.doneFiles, t.files) }}/{{ t.files }}
+            </span>
+          </span>
           <span class="tpath ellipsis tabular">{{ t.target }}</span>
           <span class="tstate">
             <span v-if="t.status === 'done'" class="tag tag-success">完成</span>
@@ -186,7 +193,23 @@ function cancelAll() {
   background: var(--c-success-soft);
 }
 .tname {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-size: var(--fs-13);
+}
+.tname-t {
+  min-width: 0;
+}
+.tcount {
+  flex: none;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  background: var(--c-bg-sunken);
+  color: var(--c-text-tertiary);
+  font-size: 10px;
+  line-height: 16px;
 }
 .tpath {
   font-size: var(--fs-11);

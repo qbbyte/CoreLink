@@ -6,7 +6,7 @@
  */
 
 import type { Ref } from "vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { store, uploadPaths } from "../../store";
@@ -75,16 +75,12 @@ export function useDragUpload(rootRef: Ref<HTMLElement | undefined>) {
     unlistenDrag?.();
   });
 
-  const dropFiles = computed(() => (pendingDrop.value?.items ?? []).filter((i) => !i.dir));
-  const dropDirs = computed(() => (pendingDrop.value?.items ?? []).filter((i) => i.dir));
-  const dropTotal = computed(() => dropFiles.value.reduce((s, i) => s + i.size, 0));
-
-  /** 确认后才真正写远端；文件夹与不存在的项一并跳过 */
+  /** 确认后才真正写远端；不存在的项跳过，目录整棵上传 */
   async function confirmDrop(): Promise<void> {
     const p = pendingDrop.value;
     pendingDrop.value = null;
     if (!p) return;
-    const paths = p.items.filter((i) => !i.dir && i.exists).map((i) => i.path);
+    const paths = p.items.filter((i) => i.exists).map((i) => i.path);
     if (!paths.length) return;
     await uploadPaths(paths);
   }
