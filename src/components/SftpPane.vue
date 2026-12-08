@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -40,19 +39,13 @@ import {
   type RemoteEntry,
 } from "../store";
 import { errText } from "../utils/error";
+import { localStat } from "../api/local";
+import type { LocalFileInfo } from "../types";
 
 const connected = computed(() => store.conn.status === "online");
 const ready = computed(() => store.sftp.status === "ready");
 
 /* ---------------- 拖拽上传 ---------------- */
-
-interface LocalFileInfo {
-  path: string;
-  name: string;
-  size: number;
-  dir: boolean;
-  exists: boolean;
-}
 
 const rootRef = ref<HTMLElement>();
 /** 拖拽悬停在本面板上时高亮 */
@@ -98,7 +91,7 @@ onMounted(async () => {
         dropHot.value = false;
         if (!inside || !p.paths.length) return;
         try {
-          const items = await invoke<LocalFileInfo[]>("local_stat", { paths: p.paths });
+          const items = await localStat(p.paths);
           pendingDrop.value = { dir: store.sftp.remotePath, items };
         } catch {
           // 取不到本地信息就不弹，避免上传到错误假设

@@ -17,7 +17,6 @@ import {
   FileText,
   Trash2,
 } from "lucide-vue-next";
-import { invoke } from "@tauri-apps/api/core";
 import {
   store,
   clearAllCredentials,
@@ -31,6 +30,8 @@ import {
   BT_PS1_SCRIPT,
   DEFAULT_PS1_SCRIPT,
 } from "../store";
+import { sessionsPath as sessionsPathApi } from "../api/session";
+import { knownHostsPath } from "../api/ssh";
 
 type TabId = "look" | "login" | "data";
 
@@ -95,12 +96,12 @@ watch(
     if (!open) return;
     copied.value = "";
     try {
-      sessionsPath.value = await invoke<string>("sessions_path");
+      sessionsPath.value = await sessionsPathApi();
     } catch {
       sessionsPath.value = "不可用";
     }
     try {
-      knownPath.value = await invoke<string>("known_hosts_path");
+      knownPath.value = await knownHostsPath();
     } catch {
       knownPath.value = "不可用";
     }

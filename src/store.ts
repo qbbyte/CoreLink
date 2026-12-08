@@ -1,50 +1,47 @@
 import { reactive } from "vue";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errText } from "./utils/error";
+import {
+  credentialDelete,
+  credentialGet,
+  credentialSave,
+} from "./api/credential";
 
-export type ConnStatus = "offline" | "connecting" | "online" | "error";
+import { sessionDelete, sessionList, sessionUpsert } from "./api/session";
+import {
+  sftpCheckConflict,
+  sftpDownload,
+  sftpList,
+  sftpMkdir,
+  sftpRemove,
+  sftpRename,
+  sftpStatus,
+  sftpUpload,
+  transferCancel,
+} from "./api/sftp";
+import { ptyInput, sshDisconnect } from "./api/ssh";
+import type {
+  ConnStatus,
+  PendingUpload,
+  RemoteEntry,
+  SessionMeta,
+  SftpStatus,
+  TermFont,
+  TermTheme,
+  TransferProgressEvent,
+  TransferTask,
+} from "./types";
 
-export interface SessionMeta {
-  id: string;
-  name: string;
-  group: string;
-  host: string;
-  port: number;
-  user: string;
-  /** 是否把密码存入系统凭据库 */
-  savePassword?: boolean;
-  /** 认证方式：password（默认）| key */
-  authType?: "password" | "key";
-  /** 私钥认证时的私钥文件路径 */
-  keyPath?: string;
-}
-
-export interface TransferTask {
-  id: string;
-  name: string;
-  dir: "up" | "down";
-  target: string;
-  size: number;
-  transferred: number;
-  speed: number;
-  status: "running" | "failed" | "done";
-  error?: string;
-}
-
-export interface RemoteEntry {
-  name: string;
-  path: string;
-  dir: boolean;
-  link: boolean;
-  size: number;
-  /** unix 秒，0 表示服务端未提供 */
-  mtime: number;
-  perm: string;
-}
-
-
+export type {
+  ConnStatus,
+  LocalFileInfo,
+  RemoteEntry,
+  SessionMeta,
+  TermFont,
+  TermTheme,
+  TransferTask,
+} from "./types";
 export const store = reactive({
   /** 全部来自本地 sessions.json，无内置数据 */
   sessions: [] as SessionMeta[],
@@ -113,8 +110,6 @@ export function insertToTerminal(text: string) {
   store.ui.termInsertTick++;
 }
 
-export type TermTheme = "dark" | "light";
-
 /** 常见等宽字体；本机没装的会由浏览器回退到下一个 */
 export const FONT_CHOICES = [
   "Cascadia Mono",
@@ -135,11 +130,6 @@ export const BT_PS1_SCRIPT = [
   "alias ls='ls --color=auto'",
   "alias ll='ls -alF --color=auto'",
 ].join("\n");
-
-export interface TermFont {
-  family: string;
-  size: number;
-}
 
 function readTermFont(): TermFont {
   try {
@@ -220,7 +210,7 @@ export async function pushToActiveSession(text: string) {
   const id = store.conn.sessionId;
   if (!id || !text) return false;
   try {
-    await invoke("pty_input", { id, data: text + "\n" });
+    await ptyInput(id, text + "\n");
     return true;
   } catch {
     return false;
@@ -261,7 +251,7 @@ export function setTermTheme(mode: TermTheme) {
 
 export async function loadSessions() {
   try {
-    store.sessions = await invoke<SessionMeta[]>("sessions_list");
+    store.sessions = await sessionList();
   } catch {
     store.sessions = [];
   } finally {
@@ -270,7 +260,7 @@ export async function loadSessions() {
 }
 
 export async function upsertSession(meta: SessionMeta) {
-  store.sessions = await invoke<SessionMeta[]>("session_upsert", { meta });
+  store.sessions = await sessionUpsert(meta);
   store.ui.newSessionOpen = false;
   store.ui.editing = null;
 }
@@ -278,7 +268,7 @@ export async function upsertSession(meta: SessionMeta) {
 export async function deleteSession(id: string) {
   const meta = store.sessions.find((s) => s.id === id);
   if (store.tabs.find((t) => t.id === id)) closeTab(id);
-  store.sessions = await invoke<SessionMeta[]>("session_delete", { id });
+  store.sessions = await sessionDelete(id);
   // 会话没了，凭据也要跟着清掉，避免留下无主密码
   if (meta) await deleteCredential(meta);
 }
@@ -358,7 +348,7 @@ export function closeTab(id: string) {
   if (i < 0) return;
   // 关标签必须断连接，否则后台的 pty 与 sftp 通道会一直挂着
   const sid = store.conns[id]?.sessionId;
-  if (sid) invoke("ssh_disconnect", { id: sid }).catch(() => {});
+  if (sid) sshDisconnect(sid).catch(() => {});
   delete store.conns[id];
 
   const wasActive = store.activeTab === id;
@@ -373,12 +363,6 @@ export function closeTab(id: string) {
 }
 
 // ---------------------------------------------------------------- sftp
-
-interface SftpStatus {
-  ready: boolean;
-  cwd: string;
-  error: string | null;
-}
 
 export function resetSftp(status: "idle" | "error" = "idle", error = "") {
   store.sftp.status = status;
@@ -398,7 +382,7 @@ export async function syncSftp() {
   store.sftp.status = "loading";
   store.sftp.error = "";
   try {
-    const st = await invoke<SftpStatus>("sftp_status", { id });
+    const st = await sftpStatus(id);
     if (!st.ready) {
       resetSftp("error", st.error ?? "SFTP 通道不可用");
       return;
@@ -415,7 +399,7 @@ export async function listDir(path: string) {
   if (!id) return;
   store.sftp.loading = true;
   try {
-    const entries = await invoke<RemoteEntry[]>("sftp_list", { id, path });
+    const entries = await sftpList(id, path);
     store.sftp.entries = entries;
     store.sftp.remotePath = path;
     store.sftp.selected = [];
@@ -439,7 +423,7 @@ function joinRemote(dir: string, name: string) {
 export async function makeDir(name: string) {
   const id = store.conn.sessionId;
   if (!id || !name.trim()) return;
-  await invoke("sftp_mkdir", { id, path: joinRemote(store.sftp.remotePath, name.trim()) });
+  await sftpMkdir(id, joinRemote(store.sftp.remotePath, name.trim()));
   await refreshDir();
 }
 
@@ -447,14 +431,14 @@ export async function renameEntry(from: string, to: string) {
   const id = store.conn.sessionId;
   if (!id || !to.trim()) return;
   const parent = from.slice(0, from.lastIndexOf("/"));
-  await invoke("sftp_rename", { id, from, to: joinRemote(parent, to.trim()) });
+  await sftpRename(id, from, joinRemote(parent, to.trim()));
   await refreshDir();
 }
 
 export async function removeEntry(e: RemoteEntry) {
   const id = store.conn.sessionId;
   if (!id) return;
-  await invoke("sftp_remove", { id, path: e.path, dir: e.dir });
+  await sftpRemove(id, e.path, e.dir);
   await refreshDir();
 }
 
@@ -473,11 +457,7 @@ export async function uploadPaths(paths: string[]) {
   // 先探同名，避免 create() 直接截断覆盖
   let conflicts: string[] = [];
   try {
-    conflicts = await invoke<string[]>("sftp_check_conflict", {
-      id,
-      localPaths: paths,
-      remoteDir: store.sftp.remotePath,
-    });
+    conflicts = await sftpCheckConflict(id, paths, store.sftp.remotePath);
   } catch {
     conflicts = [];
   }
@@ -486,7 +466,7 @@ export async function uploadPaths(paths: string[]) {
     store.sftp.pendingUpload = { paths, conflicts };
     return;
   }
-  await invoke("sftp_upload", { id, localPaths: paths, remoteDir: store.sftp.remotePath });
+  await sftpUpload(id, paths, store.sftp.remotePath);
 }
 
 /** 冲突弹窗的选择：覆盖同名，或跳过同名 */
@@ -505,7 +485,7 @@ export async function resolveUpload(mode: "overwrite" | "skip") {
       : pending.paths;
 
   if (!paths.length) return;
-  await invoke("sftp_upload", { id, localPaths: paths, remoteDir: store.sftp.remotePath });
+  await sftpUpload(id, paths, store.sftp.remotePath);
 }
 
 export async function pickAndDownload(entries: RemoteEntry[]) {
@@ -513,37 +493,22 @@ export async function pickAndDownload(entries: RemoteEntry[]) {
   if (!id || !entries.length) return;
   const dir = await open({ directory: true, title: "选择下载到的本地目录" });
   if (!dir) return;
-  await invoke("sftp_download", {
-    id,
-    remotePaths: entries.map((e) => e.path),
-    localDir: String(dir),
-  });
+  await sftpDownload(id, entries.map((e) => e.path), String(dir));
 }
 
 export function cancelTransfer(tid: string) {
-  invoke("transfer_cancel", { tid }).catch(() => {});
+  transferCancel(tid).catch(() => {});
 }
 
 export function clearFinished() {
   store.transfers = store.transfers.filter((t) => t.status === "running");
 }
 
-interface ProgressEvent {
-  tid: string;
-  name: string;
-  dir: "up" | "down";
-  target: string;
-  size: number;
-  transferred: number;
-  status: "running" | "done" | "failed";
-  error: string | null;
-}
-
 const speedTrack = new Map<string, { t: number; bytes: number; speed: number }>();
 
 export async function initTransferEvents() {
   try {
-    await listen<ProgressEvent>("sftp:progress", (e) => {
+    await listen<TransferProgressEvent>("sftp:progress", (e) => {
     const p = e.payload;
     const now = performance.now();
     const prev = speedTrack.get(p.tid);
@@ -589,11 +554,7 @@ export async function initTransferEvents() {
 /** 从系统凭据库取密码，没有就返回空串 */
 export async function loadCredential(meta: SessionMeta): Promise<string> {
   try {
-    const res = await invoke<{ password: string; found: boolean }>("cred_get", {
-      host: meta.host,
-      port: meta.port,
-      user: meta.user,
-    });
+    const res = await credentialGet(meta.host, meta.port, meta.user);
     return res.found ? res.password : "";
   } catch {
     return "";
@@ -602,17 +563,12 @@ export async function loadCredential(meta: SessionMeta): Promise<string> {
 
 export async function saveCredential(meta: SessionMeta, password: string) {
   if (!password) return;
-  await invoke("cred_save", {
-    host: meta.host,
-    port: meta.port,
-    user: meta.user,
-    password,
-  });
+  await credentialSave(meta.host, meta.port, meta.user, password);
 }
 
 export async function deleteCredential(meta: SessionMeta) {
   try {
-    await invoke("cred_delete", { host: meta.host, port: meta.port, user: meta.user });
+    await credentialDelete(meta.host, meta.port, meta.user);
   } catch {
     // 本来就没有，忽略
   }

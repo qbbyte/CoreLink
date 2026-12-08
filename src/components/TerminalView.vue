@@ -6,7 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { SearchAddon } from "@xterm/addon-search";
-import { invoke } from "@tauri-apps/api/core";
+
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -40,6 +40,7 @@ import {
   oneLineScript,
 } from "../store";
 import { errText } from "../utils/error";
+import { forgetHost, ptyInput, ptyResize, sshConnect, sshDisconnect } from "../api/ssh";
 
 const props = defineProps<{ tabId: string; active: boolean }>();
 
@@ -352,12 +353,12 @@ function initTerm() {
 
   term.onData((data) => {
     if (!sessionId) return;
-    invoke("pty_input", { id: sessionId, data }).catch(() => {});
+    ptyInput(sessionId, data).catch(() => {});
   });
 
   term.onResize(({ cols, rows }) => {
     if (!sessionId) return;
-    invoke("pty_resize", { id: sessionId, cols, rows }).catch(() => {});
+    ptyResize(sessionId, cols, rows).catch(() => {});
   });
 
   ro = new ResizeObserver(() => {
@@ -593,22 +594,17 @@ async function connect(acceptFingerprint?: string, opts?: { auto?: boolean }) {
     // 容器尚不可测时交给后端缺省值
   }
   try {
-    const res = await invoke<{ session_id: string; banner: string; fingerprint: string }>(
-      "ssh_connect",
-      {
-        opts: {
-          host: form.value.host,
-          port: Number(form.value.port) || 22,
-          user: form.value.user,
-          password: authType.value === "key" ? "" : form.value.password,
-          keyPath: authType.value === "key" ? form.value.keyPath : null,
-          keyPassphrase: authType.value === "key" ? form.value.passphrase || null : null,
-          acceptFingerprint: acceptFingerprint ?? null,
-          cols: cols || undefined,
-          rows: rows || undefined,
-        },
-      }
-    );
+    const res = await sshConnect({
+      host: form.value.host,
+      port: Number(form.value.port) || 22,
+      user: form.value.user,
+      password: authType.value === "key" ? "" : form.value.password,
+      keyPath: authType.value === "key" ? form.value.keyPath : null,
+      keyPassphrase: authType.value === "key" ? form.value.passphrase || null : null,
+      acceptFingerprint: acceptFingerprint ?? null,
+      cols: cols || undefined,
+      rows: rows || undefined,
+    });
     sessionId = res.session_id;
     setTabSession(props.tabId, sessionId, res.banner);
     // 连上就清零计数，下次断线重新给满 3 次机会
@@ -665,7 +661,7 @@ async function connect(acceptFingerprint?: string, opts?: { auto?: boolean }) {
       const text = store.ui.loginScriptClear ? `${cmd}; clear` : cmd;
       setTimeout(() => {
         if (sessionId === sid) {
-          invoke("pty_input", { id: sid, data: text + "\n" }).catch(() => {});
+          ptyInput(sid, text + "\n").catch(() => {});
         }
       }, 400);
     }
@@ -723,7 +719,7 @@ async function trustAndConnect() {
 async function forgetAndRetry() {
   const m = mismatch.value;
   if (!m) return;
-  await invoke("forget_host", { host: m.host, port: m.port }).catch(() => {});
+  await forgetHost(m.host, m.port).catch(() => {});
   mismatch.value = null;
   await connect();
 }
@@ -733,7 +729,7 @@ function disconnect() {
   manualClose = true;
   clearRetryTimer();
   retryCount = 0;
-  invoke("ssh_disconnect", { id: sessionId }).catch(() => {});
+  sshDisconnect(sessionId).catch(() => {});
   sessionId = "";
   clearTabSession(props.tabId);
   term?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
@@ -748,7 +744,7 @@ onBeforeUnmount(() => {
   // 组件销毁（关标签 / 删会话）时兜底断连，避免连接泄漏
   unmounted = true;
   clearRetryTimer();
-  if (sessionId) invoke("ssh_disconnect", { id: sessionId }).catch(() => {});
+  if (sessionId) sshDisconnect(sessionId).catch(() => {});
   unlistenData?.();
   unlistenExit?.();
   unlistenDrag?.();
