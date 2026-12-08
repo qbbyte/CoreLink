@@ -132,6 +132,16 @@ export const COLOR_PS1_SCRIPT = [
   "alias ll='ls -alF --color=auto'",
 ].join("\n");
 
+/**
+ * 宝塔风格：方括号包住、主机名橙色（256 色 208）、只显示当前目录名，
+ * 与 BT-Panel 终端里 `[root@VM-0-4-centos ~]#` 的观感一致；`\$` 让普通用户显示 $。
+ */
+export const BT_PS1_SCRIPT = [
+  "export PS1='[\\[\\e[38;5;208m\\]\\u@\\h\\[\\e[0m\\] \\W]\\$ '",
+  "alias ls='ls --color=auto'",
+  "alias ll='ls -alF --color=auto'",
+].join("\n");
+
 export interface TermFont {
   family: string;
   size: number;

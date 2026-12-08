@@ -10,6 +10,7 @@ import {
   setLoginClear,
   FONT_CHOICES,
   COLOR_PS1_SCRIPT,
+  BT_PS1_SCRIPT,
 } from "../store";
 
 const sessionsPath = ref("—");
@@ -27,6 +28,10 @@ async function clearCreds() {
 
 function fillPs1() {
   setLoginScript(COLOR_PS1_SCRIPT);
+}
+
+function fillBtPs1() {
+  setLoginScript(BT_PS1_SCRIPT);
 }
 
 watch(
@@ -115,9 +120,13 @@ function close() {
         ></textarea>
 
         <div class="row-actions">
+          <button class="text-btn" @click="fillBtPs1">
+            <Wand2 :size="12" :stroke-width="1.5" />
+            宝塔风格
+          </button>
           <button class="text-btn" @click="fillPs1">
             <Wand2 :size="12" :stroke-width="1.5" />
-            填入彩色提示符
+            冒号风格
           </button>
           <button class="text-btn" :disabled="!store.ui.loginScript" @click="setLoginScript('')">
             清空
