@@ -111,6 +111,20 @@ pub struct ConnectOpts {
     /// 用户已确认过的主机指纹；第二次连接时回传，用于把公钥写入 known_hosts。
     #[serde(default)]
     pub accept_fingerprint: Option<String>,
+    /// 首次申请 PTY 时的终端列数；由前端按容器实际尺寸算出，缺省回退 120
+    #[serde(default = "default_cols")]
+    pub cols: u32,
+    /// 首次申请 PTY 时的终端行数；缺省回退 32
+    #[serde(default = "default_rows")]
+    pub rows: u32,
+}
+
+fn default_cols() -> u32 {
+    120
+}
+
+fn default_rows() -> u32 {
+    32
 }
 
 #[derive(Serialize)]
@@ -340,7 +354,15 @@ pub async fn ssh_connect(
         .map_err(|e| ConnectError::other(format!("打开会话通道失败：{e}")))?;
 
     channel
-        .request_pty(true, "xterm-256color", 120, 32, 0, 0, &[])
+        .request_pty(
+            true,
+            "xterm-256color",
+            opts.cols.clamp(20, 500),
+            opts.rows.clamp(5, 300),
+            0,
+            0,
+            &[],
+        )
         .await
         .map_err(|e| ConnectError::other(format!("申请 PTY 失败：{e}")))?;
 

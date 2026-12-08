@@ -513,15 +513,84 @@ async function initDragDrop() {
   }
 }
 
-async function connect(acceptFingerprint?: string) {
+/* ---------------- 断线自动重连 ---------------- */
+
+const MAX_RETRY = 3;
+const RETRY_DELAY_MS = 3000;
+let retryCount = 0;
+let retryTimer: number | null = null;
+/** 用户主动断开或组件已卸载：此时绝不再自动重连 */
+let manualClose = false;
+let unmounted = false;
+
+function clearRetryTimer() {
+  if (retryTimer !== null) {
+    window.clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
+/** 已经失败到上限时的收尾提示（终端里留一行灰字，不让用户以为卡住） */
+function giveUpRetry(reason: string) {
+  retryCount = 0;
+  term?.writeln(
+    `\r\n\x1b[90m[${reason}，已重试 ${MAX_RETRY} 次仍失败，请手动连接]\x1b[0m`
+  );
+}
+
+function scheduleRetry(reason: string) {
+  if (unmounted || manualClose) return;
+  if (retryTimer !== null) return;
+  if (retryCount >= MAX_RETRY) {
+    giveUpRetry(reason);
+    return;
+  }
+  retryCount += 1;
+  const n = retryCount;
+  term?.writeln(
+    `\r\n\x1b[90m[${reason}，${RETRY_DELAY_MS / 1000}s 后自动重连（${n}/${MAX_RETRY}）]\x1b[0m`
+  );
+  retryTimer = window.setTimeout(async () => {
+    retryTimer = null;
+    if (unmounted || manualClose) return;
+    await connect(undefined, { auto: true });
+  }, RETRY_DELAY_MS);
+}
+
+async function connect(acceptFingerprint?: string, opts?: { auto?: boolean }) {
   if (busy.value) return;
   if (!form.value.host.trim()) {
     errMsg.value = "请填写主机地址";
     return;
   }
+  // 手动发起的新连接要清掉上一次"主动断开"的标记，否则新会话断线不会自动重连
+  if (!opts?.auto) manualClose = false;
+  // 自动重连时若内存里没有密码，再从凭据库取一次，避免"记住了密码却重连失败"
+  if (
+    opts?.auto &&
+    authType.value === "password" &&
+    !form.value.password &&
+    remember.value &&
+    meta.value
+  ) {
+    const saved = await loadCredential(meta.value).catch(() => null);
+    if (saved) form.value.password = saved;
+  }
   busy.value = true;
-  errMsg.value = "";
+  if (!opts?.auto) errMsg.value = "";
   setTabStatus(props.tabId, "connecting");
+  // 连接前先按容器算出真实行列，随首包 PTY 申请一起下发，
+  // 避免后端先按 32 行建 PTY、fit 完再 resize 造成 vim/htop 首屏闪一下
+  let cols = 0;
+  let rows = 0;
+  try {
+    fit?.fit();
+    const dim = fit?.proposeDimensions();
+    cols = dim?.cols ?? term?.cols ?? 0;
+    rows = dim?.rows ?? term?.rows ?? 0;
+  } catch {
+    // 容器尚不可测时交给后端缺省值
+  }
   try {
     const res = await invoke<{ session_id: string; banner: string; fingerprint: string }>(
       "ssh_connect",
@@ -534,11 +603,17 @@ async function connect(acceptFingerprint?: string) {
           keyPath: authType.value === "key" ? form.value.keyPath : null,
           keyPassphrase: authType.value === "key" ? form.value.passphrase || null : null,
           acceptFingerprint: acceptFingerprint ?? null,
+          cols: cols || undefined,
+          rows: rows || undefined,
         },
       }
     );
     sessionId = res.session_id;
     setTabSession(props.tabId, sessionId, res.banner);
+    // 连上就清零计数，下次断线重新给满 3 次机会
+    retryCount = 0;
+    manualClose = false;
+    clearRetryTimer();
 
     // 勾了"记住密码"才写凭据库，且只写成功连上的密码（私钥认证不需要）
     if (remember.value && authType.value === "password" && form.value.password) {
@@ -566,7 +641,12 @@ async function connect(acceptFingerprint?: string) {
       if (e.payload.id !== sessionId) return;
       sessionId = "";
       clearTabSession(props.tabId);
-      term?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
+      if (unmounted || manualClose) {
+        term?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
+        return;
+      }
+      // 非用户主动断开（网络抖动、服务器踢人、超时）才走自动重连
+      scheduleRetry("连接已断开");
     });
 
     await nextTick();
@@ -589,8 +669,21 @@ async function connect(acceptFingerprint?: string) {
       }, 400);
     }
   } catch (e: any) {
-    setTabStatus(props.tabId, "error");
     const err = e as { kind?: string; message?: string } & Record<string, any>;
+    const keyIssue = err?.kind === "hostKeyUnknown" || err?.kind === "hostKeyMismatch";
+    // 自动重连的中途失败：不弹错误、不刷状态，直接安排下一轮；
+    // 主机密钥问题属于安全事件，必须停下来让用户处理
+    if (opts?.auto && !keyIssue) {
+      if (retryCount < MAX_RETRY) {
+        scheduleRetry("重连失败");
+      } else {
+        setTabStatus(props.tabId, "error");
+        errMsg.value = err?.message ?? String(e);
+        giveUpRetry("重连失败");
+      }
+      return;
+    }
+    setTabStatus(props.tabId, "error");
     if (err?.kind === "hostKeyUnknown") {
       if (lastTriedFp.value && err.fingerprint === lastTriedFp.value) {
         // 已确认过同一指纹却又回到未知状态，说明 known_hosts 没写成功
@@ -636,9 +729,13 @@ async function forgetAndRetry() {
 
 function disconnect() {
   if (!sessionId) return;
+  manualClose = true;
+  clearRetryTimer();
+  retryCount = 0;
   invoke("ssh_disconnect", { id: sessionId }).catch(() => {});
   sessionId = "";
   clearTabSession(props.tabId);
+  term?.writeln("\r\n\x1b[90m[连接已关闭]\x1b[0m");
 }
 
 onMounted(() => {
@@ -648,6 +745,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   // 组件销毁（关标签 / 删会话）时兜底断连，避免连接泄漏
+  unmounted = true;
+  clearRetryTimer();
   if (sessionId) invoke("ssh_disconnect", { id: sessionId }).catch(() => {});
   unlistenData?.();
   unlistenExit?.();

@@ -19,6 +19,7 @@ import {
   FolderOpen,
   LoaderCircle,
   CornerLeftUp,
+  CornerDownLeft,
   SquareTerminal,
   Copy,
   Download,
@@ -142,9 +143,59 @@ const selectedEntry = computed<RemoteEntry | null>(() => {
 });
 
 /** 内联输入：新建文件夹 / 重命名共用一行 */
-const editing = ref<null | { mode: "mkdir" | "rename"; value: string; base?: RemoteEntry }>(null);
-const editInput = ref<HTMLInputElement>();
+const editing = ref<null | { mode: "mkdir" | "rename"; value: string; base?: RemoteEntry }>(null);const editInput = ref<HTMLInputElement>();
 const busy = ref(false);
+
+/* ---------------- 路径直达 ---------------- */
+
+/** null = 未编辑；字符串 = 正在编辑的路径草稿 */
+const pathEdit = ref<string | null>(null);
+const pathInput = ref<HTMLInputElement>();
+
+function startPathEdit() {
+  pathEdit.value = store.sftp.remotePath || "/";
+  nextTick(() => {
+    pathInput.value?.focus();
+    pathInput.value?.select();
+  });
+}
+
+/** 把用户输入整理成绝对路径：支持相对路径与 ~ 以外的 .. / . 折叠 */
+function normalizeRemote(raw: string): string | null {
+  let p = raw.trim();
+  if (!p) return null;
+  if (p === "~" || p.startsWith("~/")) {
+    // 不知道远端家目录时按绝对根处理，避免误跳到错误目录
+    p = p.slice(1) || "/";
+  }
+  if (!p.startsWith("/")) {
+    const base = (store.sftp.remotePath || "/").replace(/\/+$/, "");
+    p = `${base}/${p}`;
+  }
+  const stack: string[] = [];
+  for (const seg of p.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      stack.pop();
+      continue;
+    }
+    stack.push(seg);
+  }
+  return "/" + stack.join("/");
+}
+
+async function commitPath() {
+  const raw = pathEdit.value;
+  pathEdit.value = null;
+  if (raw === null) return;
+  const target = normalizeRemote(raw);
+  if (!target || target === store.sftp.remotePath) return;
+  await listDir(target);
+}
+
+function cancelPath() {
+  pathEdit.value = null;
+}
 
 function startMkdir() {
   editing.value = { mode: "mkdir", value: "" };
@@ -325,12 +376,28 @@ function iconOf(e: { dir: boolean; name: string }) {
           <CornerLeftUp :size="12" :stroke-width="1.5" />
         </button>
         <span class="vsep"></span>
-        <div class="crumb-path">
-          <template v-for="(c, i) in crumbs" :key="c.path">
-            <span v-if="i > 0" class="slash">/</span>
-            <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>
-          </template>
-        </div>
+        <input
+          v-if="pathEdit !== null"
+          ref="pathInput"
+          v-model="pathEdit"
+          class="path-input"
+          spellcheck="false"
+          placeholder="/var/log"
+          @keydown.enter.prevent="commitPath"
+          @keydown.esc.prevent="cancelPath"
+          @blur="commitPath"
+        />
+        <template v-else>
+          <div class="crumb-path">
+            <template v-for="(c, i) in crumbs" :key="c.path">
+              <span v-if="i > 1" class="slash">/</span>
+              <button class="crumb ellipsis" @click="listDir(c.path)">{{ c.label }}</button>
+            </template>
+          </div>
+          <button class="icon-btn jump" title="输入路径跳转" @click="startPathEdit">
+            <CornerDownLeft :size="12" :stroke-width="1.5" />
+          </button>
+        </template>
       </div>
 
       <div v-if="editing" class="edit-row">
@@ -685,6 +752,32 @@ function iconOf(e: { dir: boolean; name: string }) {
   overflow: hidden;
   flex: 0 0 auto;
 }
+/* 跳转按钮贴右，面包屑占满剩余宽度 */
+.crumbs .jump {
+  margin-left: auto;
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.crumbs:hover .jump,
+.crumbs:focus-within .jump,
+.crumbs .jump:focus-visible {
+  opacity: 1;
+}
+.path-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--fs-12);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--c-text-primary);
+  background: var(--c-bg-app);
+  border: 1px solid var(--c-accent);
+  border-radius: 4px;
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-accent) 16%, transparent);
+}
 .vsep {
   width: 1px;
   height: 12px;
@@ -694,6 +787,7 @@ function iconOf(e: { dir: boolean; name: string }) {
 .crumb-path {
   display: flex;
   align-items: center;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
 }
