@@ -50,9 +50,8 @@ pub(crate) fn get(host: &str, port: u16, user: &str) -> CredResult {
 pub(crate) fn delete(host: &str, port: u16, user: &str) -> AppResult<()> {
     let e = entry(host, port, user)?;
     match e.delete_credential() {
-        Ok(()) => Ok(()),
         // 本来就没有，不算失败
-        Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(AppError::other(format!("删除凭据失败：{err}"))),
     }
 }

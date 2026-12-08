@@ -30,7 +30,7 @@ pub enum AppError {
         key_type: String,
     },
 
-    /// 主机指纹与 known_hosts 记录不一致，可能是中间人，也可能是服务器重装。
+    /// 主机指纹与 `known_hosts` 记录不一致，可能是中间人，也可能是服务器重装。
     #[error("主机 {host}:{port} 的主机指纹与已知记录不一致")]
     HostKeyMismatch {
         host: String,

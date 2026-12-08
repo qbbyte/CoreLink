@@ -7,6 +7,12 @@ mod events;
 
 use domain::ssh::SshState;
 
+/// 启动应用：注册插件、托管连接状态、挂上全部命令。
+///
+/// # Panics
+///
+/// 上下文初始化失败（`tauri.conf.json` 或图标资源缺失）或事件循环异常退出时 panic，
+/// 属于不可恢复错误。
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

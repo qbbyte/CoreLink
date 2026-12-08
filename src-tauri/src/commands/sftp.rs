@@ -70,7 +70,7 @@ pub async fn sftp_upload(
     local_paths: Vec<String>,
     remote_dir: String,
 ) -> AppResult<Vec<String>> {
-    sftp::upload(sink_of(&app), state.inner(), &id, local_paths, remote_dir).await
+    sftp::upload(sink_of(&app), state.inner(), &id, local_paths, remote_dir)
 }
 
 /// 下载远端文件到本地目录，返回本批任务 id。
@@ -82,7 +82,7 @@ pub async fn sftp_download(
     remote_paths: Vec<String>,
     local_dir: String,
 ) -> AppResult<Vec<String>> {
-    sftp::download(sink_of(&app), state.inner(), &id, remote_paths, local_dir).await
+    sftp::download(sink_of(&app), state.inner(), &id, remote_paths, local_dir)
 }
 
 #[tauri::command]

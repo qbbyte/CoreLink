@@ -50,36 +50,32 @@ impl client::Handler for ClientHandler {
 
     async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
-        let openssh = match key.to_openssh() {
-            Ok(s) => s,
-            Err(_) => return Ok(false),
+        let Ok(openssh) = key.to_openssh() else {
+            return Ok(false);
         };
 
         let stored = known_hosts::lookup(&self.known_path, &self.hostkey);
 
-        let (allowed, state, stored_fp) = match stored {
-            Some(old) => {
-                if old.trim() == openssh.trim() {
-                    (true, KeyState::Trusted, String::new())
-                } else {
-                    let fp = PublicKey::from_openssh(old.trim())
-                        .map(|k| k.fingerprint(HashAlg::Sha256).to_string())
-                        .unwrap_or_else(|_| "无法解析".to_string());
-                    (false, KeyState::Mismatch, fp)
-                }
+        let (allowed, state, stored_fp) = if let Some(old) = stored {
+            if old.trim() == openssh.trim() {
+                (true, KeyState::Trusted, String::new())
+            } else {
+                let fp = PublicKey::from_openssh(old.trim()).map_or_else(
+                    |_| "无法解析".to_string(),
+                    |k| k.fingerprint(HashAlg::Sha256).to_string(),
+                );
+                (false, KeyState::Mismatch, fp)
             }
-            None => {
-                let accepted = self
-                    .accept_fingerprint
-                    .as_deref()
-                    .map(|fp| fp == fingerprint)
-                    .unwrap_or(false);
-                if accepted {
-                    let _ = known_hosts::append(&self.known_path, &self.hostkey, &openssh);
-                    (true, KeyState::TrustedNew, String::new())
-                } else {
-                    (false, KeyState::Unknown, String::new())
-                }
+        } else {
+            let accepted = self
+                .accept_fingerprint
+                .as_deref()
+                .is_some_and(|fp| fp == fingerprint);
+            if accepted {
+                let _ = known_hosts::append(&self.known_path, &self.hostkey, &openssh);
+                (true, KeyState::TrustedNew, String::new())
+            } else {
+                (false, KeyState::Unknown, String::new())
             }
         };
 
@@ -113,7 +109,7 @@ pub struct ConnectOpts {
     /// 私钥口令（加密私钥才需要）
     #[serde(default)]
     pub key_passphrase: Option<String>,
-    /// 用户已确认过的主机指纹；第二次连接时回传，用于把公钥写入 known_hosts。
+    /// 用户已确认过的主机指纹；第二次连接时回传，用于把公钥写入 `known_hosts`。
     #[serde(default)]
     pub accept_fingerprint: Option<String>,
     /// 首次申请 PTY 时的终端列数；由前端按容器实际尺寸算出，缺省回退 120
@@ -173,7 +169,7 @@ impl SshState {
         self.sessions.lock().ok()?.get(id).map(|e| e.tx.clone())
     }
 
-    /// 写入 known_hosts 的路径，供设置面板展示
+    /// 写入 `known_hosts` 的路径，供设置面板展示
     pub(crate) fn known_path(&self) -> &PathBuf {
         &self.known_path
     }
@@ -195,27 +191,17 @@ impl SshState {
     }
 }
 
-// ---------------------------------------------------------------- 命令
+// ---------------------------------------------------------------- 连接阶段
 
-/// 建立连接并启动 PTY 事件循环。
-///
-/// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。
-pub(crate) async fn connect(
-    sink: Arc<dyn EventSink>,
+/// 与服务器建连（带超时）。主机密钥判定结果写进 `outcome`，由调用方决定怎么报错。
+async fn open_handle(
     state: &SshState,
-    opts: ConnectOpts,
-) -> AppResult<ConnectResult> {
-    if opts.host.trim().is_empty() {
-        return Err(AppError::other("主机地址不能为空"));
-    }
-
-    let hostkey = known_hosts::host_key(&opts.host, opts.port);
-    let known_path = state.known_path.clone();
-    let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
-
+    opts: &ConnectOpts,
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+) -> AppResult<client::Handle<ClientHandler>> {
     let handler = ClientHandler {
-        hostkey: hostkey.clone(),
-        known_path,
+        hostkey: known_hosts::host_key(&opts.host, opts.port),
+        known_path: state.known_path.clone(),
         accept_fingerprint: opts.accept_fingerprint.clone(),
         outcome: outcome.clone(),
     };
@@ -228,22 +214,20 @@ pub(crate) async fn connect(
         ..Default::default()
     });
 
-    let mut handle = match tokio::time::timeout(
+    match tokio::time::timeout(
         CONNECT_TIMEOUT,
         client::connect(config, (opts.host.as_str(), opts.port), handler),
     )
     .await
     {
-        Err(_) => {
-            return Err(AppError::other(format!(
-                "连接超时：{} 秒内未建立连接，检查网络、端口或防火墙",
-                CONNECT_TIMEOUT.as_secs()
-            )))
-        }
-        Ok(Ok(h)) => h,
+        Err(_) => Err(AppError::other(format!(
+            "连接超时：{} 秒内未建立连接，检查网络、端口或防火墙",
+            CONNECT_TIMEOUT.as_secs()
+        ))),
+        Ok(Ok(handle)) => Ok(handle),
         Ok(Err(e)) => {
             let recorded = outcome.lock().ok().and_then(|g| g.clone());
-            return Err(match recorded {
+            Err(match recorded {
                 Some(o) if o.state == KeyState::Unknown => AppError::HostKeyUnknown {
                     host: opts.host.clone(),
                     port: opts.port,
@@ -262,18 +246,16 @@ pub(crate) async fn connect(
                     stored_fingerprint: o.stored_fingerprint.clone(),
                 },
                 _ => AppError::other(format!("连接失败：{e}")),
-            });
+            })
         }
-    };
+    }
+}
 
-    let fingerprint = outcome
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .map(|o| o.fingerprint)
-        .unwrap_or_default();
-
-    // 有私钥路径就走公钥认证，否则回落到密码认证
+/// 认证阶段：有私钥路径走公钥，否则回落到密码。
+async fn authenticate(
+    handle: &mut client::Handle<ClientHandler>,
+    opts: &ConnectOpts,
+) -> AppResult<()> {
     let key_path = opts
         .key_path
         .as_deref()
@@ -314,12 +296,40 @@ pub(crate) async fn connect(
             .map_err(|e| AppError::other(format!("认证失败：{e}")))?,
     };
 
-    if !auth.success() {
-        return Err(AppError::other(match key_path {
-            Some(_) => "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
-            None => "认证失败：用户名或密码错误",
-        }));
+    if auth.success() {
+        return Ok(());
     }
+    Err(AppError::other(match key_path {
+        Some(_) => "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
+        None => "认证失败：用户名或密码错误",
+    }))
+}
+
+// ---------------------------------------------------------------- 命令
+
+/// 建立连接并启动 PTY 事件循环。
+///
+/// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。
+pub(crate) async fn connect(
+    sink: Arc<dyn EventSink>,
+    state: &SshState,
+    opts: ConnectOpts,
+) -> AppResult<ConnectResult> {
+    if opts.host.trim().is_empty() {
+        return Err(AppError::other("主机地址不能为空"));
+    }
+
+    let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
+    let mut handle = open_handle(state, &opts, &outcome).await?;
+
+    let fingerprint = outcome
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map(|o| o.fingerprint)
+        .unwrap_or_default();
+
+    authenticate(&mut handle, &opts).await?;
 
     let mut channel = handle
         .channel_open_session()
@@ -364,19 +374,13 @@ pub(crate) async fn connect(
         loop {
             tokio::select! {
                 msg = channel.wait() => match msg {
-                    Some(ChannelMsg::Data { data }) => {
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
                         sink_for_task.pty_data(PtyData {
                             id: task_id.clone(),
                             data: B64.encode(&data[..]),
                         });
                     }
-                    Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        sink_for_task.pty_data(PtyData {
-                            id: task_id.clone(),
-                            data: B64.encode(&data[..]),
-                        });
-                    }
-                    Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
+                    Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
                     _ => {}
                 },
                 cmd = rx.recv() => match cmd {

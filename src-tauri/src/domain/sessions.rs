@@ -93,14 +93,12 @@ pub(crate) fn upsert(meta: SessionMeta) -> AppResult<Vec<SessionMeta>> {
         meta.port = 22;
     }
 
-    match list.iter_mut().find(|s| s.id == meta.id) {
-        Some(old) => *old = meta,
-        None => {
-            if list.iter().any(|s| s.name == meta.name) {
-                return Err(format!("已存在同名会话：{}", meta.name).into());
-            }
-            list.push(meta);
-        }
+    if let Some(old) = list.iter_mut().find(|s| s.id == meta.id) {
+        *old = meta;
+    } else if list.iter().any(|s| s.name == meta.name) {
+        return Err(format!("已存在同名会话：{}", meta.name).into());
+    } else {
+        list.push(meta);
     }
     write_all(&list)?;
     Ok(list)

@@ -92,7 +92,7 @@ fn base_name(p: &str) -> String {
         .to_string()
 }
 
-async fn session_of(state: &SshState, id: &str) -> AppResult<Arc<SftpSession>> {
+fn session_of(state: &SshState, id: &str) -> AppResult<Arc<SftpSession>> {
     match state.slot_of(id) {
         Some(Slot::Ready { session, .. }) => Ok(session),
         Some(Slot::Failed { message }) => Err(message.into()),
@@ -121,7 +121,7 @@ pub(crate) async fn open(handle: &Handle<ClientHandler>) -> AppResult<(SftpSessi
         .canonicalize(".")
         .await
         .map_err(|e| format!("获取远端主目录失败：{e}"))?
-        .to_string();
+        .clone();
 
     Ok((sftp, cwd))
 }
@@ -151,7 +151,7 @@ pub(crate) async fn list(
     id: &str,
     path: String,
 ) -> AppResult<Vec<RemoteEntry>> {
-    let sftp = session_of(state, id).await?;
+    let sftp = session_of(state, id)?;
     let target = if path.trim().is_empty() { ".".to_string() } else { path };
 
     let rd = sftp
@@ -161,7 +161,7 @@ pub(crate) async fn list(
 
     let mut out: Vec<RemoteEntry> = rd
         .filter_map(|e| {
-            let name = e.file_name().to_string();
+            let name = e.file_name().clone();
             if name == "." || name == ".." {
                 return None;
             }
@@ -174,7 +174,7 @@ pub(crate) async fn list(
                 dir,
                 link: ft.is_symlink(),
                 size: meta.size.unwrap_or(0),
-                mtime: meta.mtime.map(|m| m as u64).unwrap_or(0),
+                mtime: meta.mtime.map_or(0, u64::from),
                 perm: perm_string(meta.permissions, dir),
             })
         })
@@ -190,7 +190,7 @@ pub(crate) async fn list(
 }
 
 pub(crate) async fn mkdir(state: &SshState, id: &str, path: String) -> AppResult<()> {
-    let sftp = session_of(state, id).await?;
+    let sftp = session_of(state, id)?;
     sftp.create_dir(path)
         .await
         .map_err(|e| AppError::other(format!("新建目录失败：{e}")))
@@ -202,7 +202,7 @@ pub(crate) async fn rename(
     from: String,
     to: String,
 ) -> AppResult<()> {
-    let sftp = session_of(state, id).await?;
+    let sftp = session_of(state, id)?;
     sftp.rename(from, to)
         .await
         .map_err(|e| AppError::other(format!("重命名失败：{e}")))
@@ -214,7 +214,7 @@ pub(crate) async fn remove(
     path: String,
     dir: bool,
 ) -> AppResult<()> {
-    let sftp = session_of(state, id).await?;
+    let sftp = session_of(state, id)?;
     if dir {
         sftp.remove_dir(path)
             .await
@@ -259,7 +259,7 @@ pub(crate) async fn check_conflict(
     local_paths: Vec<String>,
     remote_dir: String,
 ) -> AppResult<Vec<String>> {
-    let sftp = session_of(state, id).await?;
+    let sftp = session_of(state, id)?;
     let mut hit = Vec::new();
     for local in local_paths {
         let name = base_name(&local);
@@ -272,14 +272,14 @@ pub(crate) async fn check_conflict(
 }
 
 /// 上传本地文件到远端目录（同一批串行，单个任务一个进度条）。
-pub(crate) async fn upload(
+pub(crate) fn upload(
     sink: Arc<dyn EventSink>,
     state: &SshState,
     id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
 ) -> AppResult<Vec<String>> {
-    let sftp = session_of(state, id).await?;
+    let sftp = session_of(state, id)?;
     let mut tids = Vec::new();
 
     for local in local_paths {
@@ -294,7 +294,7 @@ pub(crate) async fn upload(
 
         tokio::spawn(async move {
             let path = PathBuf::from(&local);
-            let total = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
+            let total = tokio::fs::metadata(&path).await.map_or(0, |m| m.len());
             let remote = join_remote(&remote_dir, &name);
 
             let base = TransferProgress {
@@ -377,14 +377,14 @@ pub(crate) async fn upload(
 }
 
 /// 下载远端文件到本地目录。
-pub(crate) async fn download(
+pub(crate) fn download(
     sink: Arc<dyn EventSink>,
     state: &SshState,
     id: &str,
     remote_paths: Vec<String>,
     local_dir: String,
 ) -> AppResult<Vec<String>> {
-    let sftp = session_of(state, id).await?;
+    let sftp = session_of(state, id)?;
     let mut tids = Vec::new();
 
     for remote in remote_paths {

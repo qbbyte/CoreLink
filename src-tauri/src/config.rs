@@ -43,7 +43,7 @@ pub const APP_DIR: &str = "coreLink";
 /// 会话配置文件。
 pub const SESSIONS_FILE: &str = "sessions.json";
 
-/// 主机密钥指纹文件（OpenSSH known_hosts 格式）。
+/// 主机密钥指纹文件（OpenSSH `known_hosts` 格式）。
 pub const KNOWN_HOSTS_FILE: &str = "known_hosts";
 
 /// 系统凭据库里使用的服务名。

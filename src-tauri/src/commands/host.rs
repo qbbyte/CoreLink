@@ -1,11 +1,11 @@
-//! known_hosts 相关命令：路径查询与移除单条记录。
+//! `known_hosts` 相关命令：路径查询与移除单条记录。
 
 use tauri::State;
 
 use crate::error::AppResult;
 use crate::domain::ssh::{self, SshState};
 
-/// known_hosts 文件路径，设置面板里展示给用户。
+/// `known_hosts` 文件路径，设置面板里展示给用户。
 #[tauri::command]
 pub fn known_hosts_path(state: State<'_, SshState>) -> String {
     ssh::known_hosts_path_of(state.inner())

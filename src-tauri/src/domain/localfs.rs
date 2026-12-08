@@ -21,12 +21,11 @@ pub(crate) fn stat(paths: Vec<String>) -> Vec<LocalFileInfo> {
             let md = std::fs::metadata(path).ok();
             let name = path
                 .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| p.clone());
+                .map_or_else(|| p.clone(), |s| s.to_string_lossy().into_owned());
             LocalFileInfo {
                 name,
-                size: md.as_ref().map(|m| m.len()).unwrap_or(0),
-                dir: md.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+                size: md.as_ref().map_or(0, std::fs::Metadata::len),
+                dir: md.as_ref().is_some_and(std::fs::Metadata::is_dir),
                 exists: md.is_some(),
                 path: p,
             }
