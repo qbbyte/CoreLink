@@ -2,6 +2,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::config::{APP_DIR, KNOWN_HOSTS_FILE};
+
 /// 默认落到 %APPDATA%\coreLink\known_hosts（Linux/macOS 落 ~/coreLink/known_hosts）。
 pub fn default_path() -> PathBuf {
     let base = std::env::var("APPDATA")
@@ -9,7 +11,7 @@ pub fn default_path() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var("HOME").ok().map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("coreLink").join("known_hosts")
+    base.join(APP_DIR).join(KNOWN_HOSTS_FILE)
 }
 
 /// OpenSSH 的主机标识规则：22 端口省略，其他端口写 [host]:port。

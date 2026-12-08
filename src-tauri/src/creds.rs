@@ -4,25 +4,20 @@
 use keyring::Entry;
 use serde::Serialize;
 
-const SERVICE: &str = "coreLink";
+use crate::config::CRED_SERVICE;
 
 fn entry(host: &str, port: u16, user: &str) -> Result<Entry, String> {
     let account = format!("{user}@{host}:{port}");
-    Entry::new(SERVICE, &account).map_err(|e| format!("打开凭据库失败：{e}"))
+    Entry::new(CRED_SERVICE, &account).map_err(|e| format!("打开凭据库失败：{e}"))
 }
 
-#[tauri::command]
-pub fn cred_save(
-    host: String,
-    port: u16,
-    user: String,
-    password: String,
-) -> Result<(), String> {
+/// 写入系统凭据库。
+pub(crate) fn save(host: &str, port: u16, user: &str, password: &str) -> Result<(), String> {
     if password.is_empty() {
         return Err("密码为空".into());
     }
-    entry(&host, port, &user)?
-        .set_password(&password)
+    entry(host, port, user)?
+        .set_password(password)
         .map_err(|e| format!("保存到系统凭据库失败：{e}"))
 }
 
@@ -33,9 +28,9 @@ pub struct CredResult {
     pub found: bool,
 }
 
-#[tauri::command]
-pub fn cred_get(host: String, port: u16, user: String) -> CredResult {
-    match entry(&host, port, &user).and_then(|e| {
+/// 读取密码；未保存时 `found = false`。
+pub(crate) fn get(host: &str, port: u16, user: &str) -> CredResult {
+    match entry(host, port, user).and_then(|e| {
         e.get_password()
             .map_err(|err| format!("读取凭据失败：{err}"))
     }) {
@@ -50,9 +45,9 @@ pub fn cred_get(host: String, port: u16, user: String) -> CredResult {
     }
 }
 
-#[tauri::command]
-pub fn cred_delete(host: String, port: u16, user: String) -> Result<(), String> {
-    let e = entry(&host, port, &user)?;
+/// 删除密码；本来就不存在不算失败。
+pub(crate) fn delete(host: &str, port: u16, user: &str) -> Result<(), String> {
+    let e = entry(host, port, user)?;
     match e.delete_credential() {
         Ok(()) => Ok(()),
         // 本来就没有，不算失败
@@ -69,16 +64,16 @@ mod tests {
     fn credential_roundtrip() {
         let (h, p, u) = ("corelink-test.local", 2222, "tester");
         // 先清干净，避免上次残留干扰
-        let _ = cred_delete(h.into(), p, u.into());
+        let _ = delete(h, p, u);
 
-        cred_save(h.into(), p, u.into(), "s3cret!".into()).expect("写入系统凭据库失败");
+        save(h, p, u, "s3cret!").expect("写入系统凭据库失败");
 
-        let got = cred_get(h.into(), p, u.into());
+        let got = get(h, p, u);
         assert!(got.found, "写入后应能读到");
         assert_eq!(got.password, "s3cret!");
 
-        cred_delete(h.into(), p, u.into()).expect("删除失败");
-        let gone = cred_get(h.into(), p, u.into());
+        delete(h, p, u).expect("删除失败");
+        let gone = get(h, p, u);
         assert!(!gone.found, "删除后不应再读到");
     }
 }

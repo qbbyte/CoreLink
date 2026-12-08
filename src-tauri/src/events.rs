@@ -1,0 +1,41 @@
+//! 前端事件契约：事件名与 payload 结构集中在此。
+//!
+//! 事件名此前是散在各处的字符串字面量，前端也要靠记忆拼写；改一次名字要两边翻。
+//! 这里统一用常量，payload 结构只在这里定义一次。
+
+use serde::Serialize;
+
+/// 终端输出。`data` 为 base64，避免 UTF-8 多字节字符跨包截断。
+pub const PTY_DATA: &str = "pty:data";
+
+/// 终端会话结束（shell 退出、网络断开、用户主动关闭）。
+pub const PTY_EXIT: &str = "pty:exit";
+
+/// SFTP 传输进度与状态变化。
+pub const SFTP_PROGRESS: &str = "sftp:progress";
+
+#[derive(Clone, Serialize)]
+pub struct PtyData {
+    pub id: String,
+    pub data: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PtyExit {
+    pub id: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct TransferProgress {
+    pub tid: String,
+    pub name: String,
+    /// `upload` 或 `download`
+    pub dir: String,
+    /// 目标是远端路径还是本地路径
+    pub target: String,
+    pub size: u64,
+    pub transferred: u64,
+    pub status: String,
+    /// 失败时的原因；成功为 null
+    pub error: Option<String>,
+}

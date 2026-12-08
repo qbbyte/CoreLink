@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::config::{APP_DIR, SESSIONS_FILE};
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
@@ -33,11 +35,11 @@ fn base_dir() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::var("HOME").ok().map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("coreLink")
+        .join(APP_DIR)
 }
 
 fn file_path() -> PathBuf {
-    base_dir().join("sessions.json")
+    base_dir().join(SESSIONS_FILE)
 }
 
 fn read_all() -> Result<Vec<SessionMeta>, String> {
@@ -63,14 +65,13 @@ fn write_all(list: &[SessionMeta]) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn sessions_list() -> Result<Vec<SessionMeta>, String> {
+/// 读取全部会话。
+pub(crate) fn list() -> Result<Vec<SessionMeta>, String> {
     read_all()
 }
 
 /// 新增或更新（按 id 判定），返回写入后的完整列表。
-#[tauri::command]
-pub fn session_upsert(meta: SessionMeta) -> Result<Vec<SessionMeta>, String> {
+pub(crate) fn upsert(meta: SessionMeta) -> Result<Vec<SessionMeta>, String> {
     let mut list = read_all()?;
     let mut meta = meta;
     meta.name = meta.name.trim().to_string();
@@ -104,16 +105,16 @@ pub fn session_upsert(meta: SessionMeta) -> Result<Vec<SessionMeta>, String> {
     Ok(list)
 }
 
-#[tauri::command]
-pub fn session_delete(id: String) -> Result<Vec<SessionMeta>, String> {
+/// 删除指定会话，返回剩余列表。
+pub(crate) fn delete(id: &str) -> Result<Vec<SessionMeta>, String> {
     let mut list = read_all()?;
     list.retain(|s| s.id != id);
     write_all(&list)?;
     Ok(list)
 }
 
-#[tauri::command]
-pub fn sessions_path() -> String {
+/// 会话文件路径（纯字符串，供设置面板展示）。
+pub(crate) fn file_path_string() -> String {
     file_path().display().to_string()
 }
 

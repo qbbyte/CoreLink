@@ -4,15 +4,20 @@ pub mod sftp;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use russh::client;
 use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::ChannelMsg;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
+
+use crate::config::{
+    CONNECT_TIMEOUT, DEFAULT_PTY_COLS, DEFAULT_PTY_ROWS, KEEPALIVE_INTERVAL,
+    KEEPALIVE_MAX_MISSED, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
+};
+use crate::events::{self, PtyData, PtyExit};
 
 // ---------------------------------------------------------------- 主机密钥校验
 
@@ -120,11 +125,11 @@ pub struct ConnectOpts {
 }
 
 fn default_cols() -> u32 {
-    120
+    DEFAULT_PTY_COLS
 }
 
 fn default_rows() -> u32 {
-    32
+    DEFAULT_PTY_ROWS
 }
 
 #[derive(Serialize)]
@@ -164,18 +169,8 @@ impl ConnectError {
     }
 }
 
-#[derive(Clone, Serialize)]
-struct PtyData {
-    id: String,
-    data: String,
-}
-
-#[derive(Clone, Serialize)]
-struct PtyExit {
-    id: String,
-}
-
-enum Cmd {
+/// PTY 事件循环的输入指令。
+pub(crate) enum Cmd {
     Data(Vec<u8>),
     Resize(u32, u32),
     Close,
@@ -183,13 +178,13 @@ enum Cmd {
 
 pub struct SshState {
     /// 一条 SSH 连接上挂多个通道：pty-shell 给终端、sftp subsystem 给文件面板
-    sessions: Mutex<HashMap<String, SessionEntry>>,
+    pub(crate) sessions: Mutex<HashMap<String, SessionEntry>>,
     /// 已打开的 SFTP 通道（或失败原因），key 与会话 id 一致
-    sftp: Mutex<HashMap<String, sftp::Slot>>,
+    pub(crate) sftp: Mutex<HashMap<String, sftp::Slot>>,
     known_path: PathBuf,
 }
 
-struct SessionEntry {
+pub(crate) struct SessionEntry {
     tx: mpsc::Sender<Cmd>,
 }
 
@@ -204,8 +199,13 @@ impl Default for SshState {
 }
 
 impl SshState {
-    fn sender(&self, id: &str) -> Option<mpsc::Sender<Cmd>> {
+    pub(crate) fn sender(&self, id: &str) -> Option<mpsc::Sender<Cmd>> {
         self.sessions.lock().ok()?.get(id).map(|e| e.tx.clone())
+    }
+
+    /// 写入 known_hosts 的路径，供设置面板展示
+    pub(crate) fn known_path(&self) -> &PathBuf {
+        &self.known_path
     }
 
     pub(crate) fn slot_of(&self, id: &str) -> Option<sftp::Slot> {
@@ -227,10 +227,12 @@ impl SshState {
 
 // ---------------------------------------------------------------- 命令
 
-#[tauri::command]
-pub async fn ssh_connect(
-    app: AppHandle,
-    state: State<'_, SshState>,
+/// 建立连接并启动 PTY 事件循环。
+///
+/// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。
+pub(crate) async fn connect(
+    app: &AppHandle,
+    state: &SshState,
     opts: ConnectOpts,
 ) -> Result<ConnectResult, ConnectError> {
     if opts.host.trim().is_empty() {
@@ -249,23 +251,24 @@ pub async fn ssh_connect(
     };
 
     let config = Arc::new(client::Config {
-        // 主动保活而不是靠空闲超时踢连接：挂机时每 30s 一个 keepalive，连续 3 次无回应才断
+        // 主动保活而不是靠空闲超时踢连接：挂机时定期 keepalive，连续多次无回应才断
         inactivity_timeout: None,
-        keepalive_interval: Some(Duration::from_secs(30)),
-        keepalive_max: 3,
+        keepalive_interval: Some(KEEPALIVE_INTERVAL),
+        keepalive_max: KEEPALIVE_MAX_MISSED,
         ..Default::default()
     });
 
     let mut handle = match tokio::time::timeout(
-        Duration::from_secs(15),
+        CONNECT_TIMEOUT,
         client::connect(config, (opts.host.as_str(), opts.port), handler),
     )
     .await
     {
         Err(_) => {
-            return Err(ConnectError::other(
-                "连接超时：15 秒内未建立连接，检查网络、端口或防火墙",
-            ))
+            return Err(ConnectError::other(format!(
+                "连接超时：{} 秒内未建立连接，检查网络、端口或防火墙",
+                CONNECT_TIMEOUT.as_secs()
+            )))
         }
         Ok(Ok(h)) => h,
         Ok(Err(e)) => {
@@ -356,9 +359,9 @@ pub async fn ssh_connect(
     channel
         .request_pty(
             true,
-            "xterm-256color",
-            opts.cols.clamp(20, 500),
-            opts.rows.clamp(5, 300),
+            TERM_TYPE,
+            opts.cols.clamp(*PTY_COLS_RANGE.start(), *PTY_COLS_RANGE.end()),
+            opts.rows.clamp(*PTY_ROWS_RANGE.start(), *PTY_ROWS_RANGE.end()),
             0,
             0,
             &[],
@@ -384,7 +387,7 @@ pub async fn ssh_connect(
     };
     state.set_slot(&id, slot);
 
-    let app_handle = app.clone();
+    let app_handle: AppHandle = app.clone();
     let task_id = id.clone();
 
     tauri::async_runtime::spawn(async move {
@@ -392,13 +395,13 @@ pub async fn ssh_connect(
             tokio::select! {
                 msg = channel.wait() => match msg {
                     Some(ChannelMsg::Data { data }) => {
-                        let _ = app_handle.emit("pty:data", PtyData {
+                        let _ = app_handle.emit(events::PTY_DATA, PtyData {
                             id: task_id.clone(),
                             data: B64.encode(&data[..]),
                         });
                     }
                     Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        let _ = app_handle.emit("pty:data", PtyData {
+                        let _ = app_handle.emit(events::PTY_DATA, PtyData {
                             id: task_id.clone(),
                             data: B64.encode(&data[..]),
                         });
@@ -419,7 +422,7 @@ pub async fn ssh_connect(
         }
 
         let _ = channel.close().await;
-        let _ = app_handle.emit("pty:exit", PtyExit { id: task_id });
+        let _ = app_handle.emit(events::PTY_EXIT, PtyExit { id: task_id });
     });
 
     state
@@ -435,13 +438,13 @@ pub async fn ssh_connect(
     })
 }
 
-#[tauri::command]
-pub async fn pty_input(
-    state: State<'_, SshState>,
-    id: String,
+/// 把前端输入写进 PTY。
+pub(crate) async fn write_input(
+    state: &SshState,
+    id: &str,
     data: String,
 ) -> Result<(), String> {
-    match state.sender(&id) {
+    match state.sender(id) {
         Some(tx) => tx
             .send(Cmd::Data(data.into_bytes()))
             .await
@@ -450,28 +453,28 @@ pub async fn pty_input(
     }
 }
 
-#[tauri::command]
-pub async fn pty_resize(
-    state: State<'_, SshState>,
-    id: String,
+/// 终端尺寸变化，转发给服务端 PTY。
+pub(crate) async fn resize(
+    state: &SshState,
+    id: &str,
     cols: u32,
     rows: u32,
 ) -> Result<(), String> {
-    if let Some(tx) = state.sender(&id) {
+    if let Some(tx) = state.sender(id) {
         let _ = tx.send(Cmd::Resize(cols.max(1), rows.max(1))).await;
     }
     Ok(())
 }
 
-#[tauri::command]
-pub async fn ssh_disconnect(state: State<'_, SshState>, id: String) -> Result<(), String> {
+/// 主动断开：移出会话表、丢弃 SFTP 通道、通知事件循环退出。
+pub(crate) async fn disconnect(state: &SshState, id: &str) -> Result<(), String> {
     let entry = state
         .sessions
         .lock()
         .map_err(|_| "会话表锁定失败".to_string())?
-        .remove(&id);
+        .remove(id);
 
-    state.drop_sftp(&id);
+    state.drop_sftp(id);
 
     if let Some(entry) = entry {
         let _ = entry.tx.send(Cmd::Close).await;
@@ -479,13 +482,16 @@ pub async fn ssh_disconnect(state: State<'_, SshState>, id: String) -> Result<()
     Ok(())
 }
 
-#[tauri::command]
-pub fn known_hosts_path(state: State<'_, SshState>) -> String {
-    state.known_path.display().to_string()
+pub(crate) fn known_hosts_path_of(state: &SshState) -> String {
+    state.known_path().display().to_string()
 }
 
-#[tauri::command]
-pub fn forget_host(state: State<'_, SshState>, host: String, port: u16) -> Result<(), String> {
-    let hostkey = known_hosts::host_key(&host, port);
-    known_hosts::remove(&state.known_path, &hostkey).map_err(|e| format!("写入 known_hosts 失败：{e}"))
+pub(crate) fn forget_host(
+    state: &SshState,
+    host: &str,
+    port: u16,
+) -> Result<(), String> {
+    let hostkey = known_hosts::host_key(host, port);
+    known_hosts::remove(state.known_path(), &hostkey)
+        .map_err(|e| format!("写入 known_hosts 失败：{e}"))
 }

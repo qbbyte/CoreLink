@@ -1,4 +1,7 @@
+mod commands;
+mod config;
 mod creds;
+mod events;
 mod localfs;
 mod sessions;
 mod ssh;
@@ -11,29 +14,29 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(SshState::default())
         .invoke_handler(tauri::generate_handler![
-            ssh::ssh_connect,
-            ssh::pty_input,
-            ssh::pty_resize,
-            ssh::ssh_disconnect,
-            ssh::known_hosts_path,
-            ssh::forget_host,
-            ssh::sftp::sftp_status,
-            ssh::sftp::sftp_list,
-            ssh::sftp::sftp_mkdir,
-            ssh::sftp::sftp_rename,
-            ssh::sftp::sftp_remove,
-            ssh::sftp::sftp_check_conflict,
-            ssh::sftp::sftp_upload,
-            ssh::sftp::sftp_download,
-            ssh::sftp::transfer_cancel,
-            sessions::sessions_list,
-            sessions::session_upsert,
-            sessions::session_delete,
-            sessions::sessions_path,
-            creds::cred_save,
-            creds::cred_get,
-            creds::cred_delete,
-            localfs::local_stat,
+            commands::ssh::ssh_connect,
+            commands::ssh::pty_input,
+            commands::ssh::pty_resize,
+            commands::ssh::ssh_disconnect,
+            commands::host::known_hosts_path,
+            commands::host::forget_host,
+            commands::sftp::sftp_status,
+            commands::sftp::sftp_list,
+            commands::sftp::sftp_mkdir,
+            commands::sftp::sftp_rename,
+            commands::sftp::sftp_remove,
+            commands::sftp::sftp_check_conflict,
+            commands::sftp::sftp_upload,
+            commands::sftp::sftp_download,
+            commands::sftp::transfer_cancel,
+            commands::session::sessions_list,
+            commands::session::session_upsert,
+            commands::session::session_delete,
+            commands::session::sessions_path,
+            commands::credential::cred_save,
+            commands::credential::cred_get,
+            commands::credential::cred_delete,
+            commands::local_fs::local_stat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running coreLink");

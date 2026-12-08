@@ -12,8 +12,8 @@ pub struct LocalFileInfo {
     pub exists: bool,
 }
 
-#[tauri::command]
-pub fn local_stat(paths: Vec<String>) -> Vec<LocalFileInfo> {
+/// 批量查询本地路径的真实信息；取不到的标 `exists = false`。
+pub(crate) fn stat(paths: Vec<String>) -> Vec<LocalFileInfo> {
     paths
         .into_iter()
         .map(|p| {

@@ -5,20 +5,18 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::ClientHandler;
 use super::SshState;
-
-const CHUNK: usize = 64 * 1024;
-/// 进度事件最小间隔，避免大文件把 IPC 打满
-const TICK: Duration = Duration::from_millis(120);
+use crate::config::{TRANSFER_CHUNK, TRANSFER_TICK};
+use crate::events::{self, TransferProgress};
 
 /// 每个会话的 SFTP 通道状态，连接时即确定
 #[derive(Clone)]
@@ -47,19 +45,6 @@ pub struct RemoteEntry {
     mtime: u64,
     /// rwxr-xr-x 形式的权限串
     perm: String,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct Progress {
-    tid: String,
-    name: String,
-    dir: String,
-    target: String,
-    size: u64,
-    transferred: u64,
-    status: String,
-    error: Option<String>,
 }
 
 struct Transfer {
@@ -141,9 +126,8 @@ pub(crate) async fn open(handle: &Handle<ClientHandler>) -> Result<(SftpSession,
     Ok((sftp, cwd))
 }
 
-#[tauri::command]
-pub fn sftp_status(state: State<'_, SshState>, id: String) -> SftpStatus {
-    match state.slot_of(&id) {
+pub(crate) fn status(state: &SshState, id: &str) -> SftpStatus {
+    match state.slot_of(id) {
         Some(Slot::Ready { cwd, .. }) => SftpStatus {
             ready: true,
             cwd,
@@ -162,13 +146,12 @@ pub fn sftp_status(state: State<'_, SshState>, id: String) -> SftpStatus {
     }
 }
 
-#[tauri::command]
-pub async fn sftp_list(
-    state: State<'_, SshState>,
-    id: String,
+pub(crate) async fn list(
+    state: &SshState,
+    id: &str,
     path: String,
 ) -> Result<Vec<RemoteEntry>, String> {
-    let sftp = session_of(&state, &id).await?;
+    let sftp = session_of(state, id).await?;
     let target = if path.trim().is_empty() { ".".to_string() } else { path };
 
     let rd = sftp
@@ -206,35 +189,32 @@ pub async fn sftp_list(
     Ok(out)
 }
 
-#[tauri::command]
-pub async fn sftp_mkdir(state: State<'_, SshState>, id: String, path: String) -> Result<(), String> {
-    let sftp = session_of(&state, &id).await?;
+pub(crate) async fn mkdir(state: &SshState, id: &str, path: String) -> Result<(), String> {
+    let sftp = session_of(state, id).await?;
     sftp.create_dir(path)
         .await
         .map_err(|e| format!("新建目录失败：{e}"))
 }
 
-#[tauri::command]
-pub async fn sftp_rename(
-    state: State<'_, SshState>,
-    id: String,
+pub(crate) async fn rename(
+    state: &SshState,
+    id: &str,
     from: String,
     to: String,
 ) -> Result<(), String> {
-    let sftp = session_of(&state, &id).await?;
+    let sftp = session_of(state, id).await?;
     sftp.rename(from, to)
         .await
         .map_err(|e| format!("重命名失败：{e}"))
 }
 
-#[tauri::command]
-pub async fn sftp_remove(
-    state: State<'_, SshState>,
-    id: String,
+pub(crate) async fn remove(
+    state: &SshState,
+    id: &str,
     path: String,
     dir: bool,
 ) -> Result<(), String> {
-    let sftp = session_of(&state, &id).await?;
+    let sftp = session_of(state, id).await?;
     if dir {
         sftp.remove_dir(path)
             .await
@@ -248,8 +228,8 @@ pub async fn sftp_remove(
 
 // ---------------------------------------------------------------- 传输
 
-fn emit(app: &AppHandle, p: Progress) {
-    let _ = app.emit("sftp:progress", p);
+fn emit(app: &AppHandle, p: TransferProgress) {
+    let _ = app.emit(events::SFTP_PROGRESS, p);
 }
 
 fn register(tid: &str) -> Arc<AtomicBool> {
@@ -266,10 +246,9 @@ fn finish(tid: &str) {
     }
 }
 
-#[tauri::command]
-pub fn transfer_cancel(tid: String) -> Result<(), String> {
+pub(crate) fn cancel(tid: &str) -> Result<(), String> {
     if let Ok(m) = transfers().lock() {
-        if let Some(t) = m.get(&tid) {
+        if let Some(t) = m.get(tid) {
             t.cancel.store(true, Ordering::Relaxed);
             return Ok(());
         }
@@ -278,14 +257,13 @@ pub fn transfer_cancel(tid: String) -> Result<(), String> {
 }
 
 /// 上传前探测远端是否已有同名条目，避免静默覆盖。
-#[tauri::command]
-pub async fn sftp_check_conflict(
-    state: State<'_, SshState>,
-    id: String,
+pub(crate) async fn check_conflict(
+    state: &SshState,
+    id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
 ) -> Result<Vec<String>, String> {
-    let sftp = session_of(&state, &id).await?;
+    let sftp = session_of(state, id).await?;
     let mut hit = Vec::new();
     for local in local_paths {
         let name = base_name(&local);
@@ -298,15 +276,14 @@ pub async fn sftp_check_conflict(
 }
 
 /// 上传本地文件到远端目录（同一批串行，单个任务一个进度条）。
-#[tauri::command]
-pub async fn sftp_upload(
-    app: AppHandle,
-    state: State<'_, SshState>,
-    id: String,
+pub(crate) async fn upload(
+    app: &AppHandle,
+    state: &SshState,
+    id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
 ) -> Result<Vec<String>, String> {
-    let sftp = session_of(&state, &id).await?;
+    let sftp = session_of(state, id).await?;
     let mut tids = Vec::new();
 
     for local in local_paths {
@@ -315,7 +292,7 @@ pub async fn sftp_upload(
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
-        let app = app.clone();
+        let app = (*app).clone();
         let remote_dir = remote_dir.clone();
         let name = base_name(&local);
 
@@ -324,7 +301,7 @@ pub async fn sftp_upload(
             let total = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
             let remote = join_remote(&remote_dir, &name);
 
-            let base = Progress {
+            let base = TransferProgress {
                 tid: tid.clone(),
                 name: name.clone(),
                 dir: "up".into(),
@@ -345,7 +322,7 @@ pub async fn sftp_upload(
                     .await
                     .map_err(|e| format!("创建远端文件失败：{e}"))?;
 
-                let mut buf = vec![0u8; CHUNK];
+                let mut buf = vec![0u8; TRANSFER_CHUNK];
                 let mut done: u64 = 0;
                 let mut last = Instant::now();
                 loop {
@@ -363,11 +340,11 @@ pub async fn sftp_upload(
                         .await
                         .map_err(|e| format!("写入远端失败：{e}"))?;
                     done += n as u64;
-                    if last.elapsed() >= TICK {
+                    if last.elapsed() >= TRANSFER_TICK {
                         last = Instant::now();
                         emit(
                             &app,
-                            Progress {
+                            TransferProgress {
                                 transferred: done,
                                 ..base.clone()
                             },
@@ -384,7 +361,7 @@ pub async fn sftp_upload(
             match result {
                 Ok(()) => emit(
                     &app,
-                    Progress {
+                    TransferProgress {
                         transferred: total,
                         status: "done".into(),
                         ..base
@@ -392,7 +369,7 @@ pub async fn sftp_upload(
                 ),
                 Err(e) => emit(
                     &app,
-                    Progress {
+                    TransferProgress {
                         status: "failed".into(),
                         error: Some(e),
                         ..base
@@ -407,15 +384,14 @@ pub async fn sftp_upload(
 }
 
 /// 下载远端文件到本地目录。
-#[tauri::command]
-pub async fn sftp_download(
-    app: AppHandle,
-    state: State<'_, SshState>,
-    id: String,
+pub(crate) async fn download(
+    app: &AppHandle,
+    state: &SshState,
+    id: &str,
     remote_paths: Vec<String>,
     local_dir: String,
 ) -> Result<Vec<String>, String> {
-    let sftp = session_of(&state, &id).await?;
+    let sftp = session_of(state, id).await?;
     let mut tids = Vec::new();
 
     for remote in remote_paths {
@@ -424,7 +400,7 @@ pub async fn sftp_download(
         tids.push(tid.clone());
 
         let sftp = sftp.clone();
-        let app = app.clone();
+        let app = (*app).clone();
         let local_dir = local_dir.clone();
         let name = base_name(&remote);
 
@@ -436,7 +412,7 @@ pub async fn sftp_download(
                 Err(_) => 0,
             };
 
-            let base = Progress {
+            let base = TransferProgress {
                 tid: tid.clone(),
                 name: name.clone(),
                 dir: "down".into(),
@@ -457,7 +433,7 @@ pub async fn sftp_download(
                     .await
                     .map_err(|e| format!("创建本地文件失败：{e}"))?;
 
-                let mut buf = vec![0u8; CHUNK];
+                let mut buf = vec![0u8; TRANSFER_CHUNK];
                 let mut done: u64 = 0;
                 let mut last = Instant::now();
                 loop {
@@ -475,11 +451,11 @@ pub async fn sftp_download(
                         .await
                         .map_err(|e| format!("写入本地失败：{e}"))?;
                     done += n as u64;
-                    if last.elapsed() >= TICK {
+                    if last.elapsed() >= TRANSFER_TICK {
                         last = Instant::now();
                         emit(
                             &app,
-                            Progress {
+                            TransferProgress {
                                 transferred: done,
                                 ..base.clone()
                             },
@@ -494,7 +470,7 @@ pub async fn sftp_download(
             match result {
                 Ok(()) => emit(
                     &app,
-                    Progress {
+                    TransferProgress {
                         transferred: size,
                         status: "done".into(),
                         ..base
@@ -502,7 +478,7 @@ pub async fn sftp_download(
                 ),
                 Err(e) => emit(
                     &app,
-                    Progress {
+                    TransferProgress {
                         status: "failed".into(),
                         error: Some(e),
                         ..base

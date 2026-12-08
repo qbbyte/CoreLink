@@ -1,0 +1,50 @@
+//! 全局常量：时间、缓冲、路径与协议默认值。
+//!
+//! 这些数值此前散落在各模块里，改一处要全局搜索；集中后既能一眼看清运行参数，
+//! 也便于后续做成可配置项（用户自定义超时、分块大小等）。
+
+use std::time::Duration;
+
+/// 建立 SSH 连接的总超时。握手（TCP + KEX + 认证）超过这个时间即判定失败。
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// 主动保活间隔。挂机时靠 keepalive 维持连接，而不是等服务端空闲超时踢人。
+pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// 连续多少次 keepalive 无回应才判定断线。
+pub const KEEPALIVE_MAX_MISSED: usize = 3;
+
+/// SFTP 与本地文件之间单次读写块大小。
+pub const TRANSFER_CHUNK: usize = 64 * 1024;
+
+/// 传输进度事件的最小发送间隔，避免每块都触发一次前端重渲染。
+pub const TRANSFER_TICK: Duration = Duration::from_millis(120);
+
+/// 终端默认列数：前端未传尺寸时的兜底值。
+pub const DEFAULT_PTY_COLS: u32 = 120;
+
+/// 终端默认行数：前端未传尺寸时的兜底值。
+pub const DEFAULT_PTY_ROWS: u32 = 32;
+
+/// 允许的终端列数范围，超出视为异常输入并夹紧。
+pub const PTY_COLS_RANGE: std::ops::RangeInclusive<u32> = 20..=500;
+
+/// 允许的终端行数范围。
+pub const PTY_ROWS_RANGE: std::ops::RangeInclusive<u32> = 5..=300;
+
+/// 申请的终端类型。256 色是服务端识别度最好的一种。
+pub const TERM_TYPE: &str = "xterm-256color";
+
+// ---------------------------------------------------------------- 本地存储
+
+/// 应用数据目录名（`%APPDATA%\coreLink`、`~/.local/share/coreLink` 等）。
+pub const APP_DIR: &str = "coreLink";
+
+/// 会话配置文件。
+pub const SESSIONS_FILE: &str = "sessions.json";
+
+/// 主机密钥指纹文件（OpenSSH known_hosts 格式）。
+pub const KNOWN_HOSTS_FILE: &str = "known_hosts";
+
+/// 系统凭据库里使用的服务名。
+pub const CRED_SERVICE: &str = "coreLink";
