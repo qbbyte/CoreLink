@@ -2,7 +2,8 @@
 
 use tauri::{AppHandle, State};
 
-use crate::ssh::{self, ConnectError, ConnectOpts, ConnectResult, SshState};
+use crate::error::AppResult;
+use crate::ssh::{self, ConnectOpts, ConnectResult, SshState};
 
 /// 建立连接：返回会话 id、banner 与主机指纹；主机密钥未知/变更时返回结构化错误。
 #[tauri::command]
@@ -10,7 +11,7 @@ pub async fn ssh_connect(
     app: AppHandle,
     state: State<'_, SshState>,
     opts: ConnectOpts,
-) -> Result<ConnectResult, ConnectError> {
+) -> AppResult<ConnectResult> {
     ssh::connect(&app, state.inner(), opts).await
 }
 
@@ -20,7 +21,7 @@ pub async fn pty_input(
     state: State<'_, SshState>,
     id: String,
     data: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     ssh::write_input(state.inner(), &id, data).await
 }
 
@@ -31,12 +32,12 @@ pub async fn pty_resize(
     id: String,
     cols: u32,
     rows: u32,
-) -> Result<(), String> {
+) -> AppResult<()> {
     ssh::resize(state.inner(), &id, cols, rows).await
 }
 
 /// 主动断开并清理会话与 SFTP 通道。
 #[tauri::command]
-pub async fn ssh_disconnect(state: State<'_, SshState>, id: String) -> Result<(), String> {
+pub async fn ssh_disconnect(state: State<'_, SshState>, id: String) -> AppResult<()> {
     ssh::disconnect(state.inner(), &id).await
 }

@@ -1,6 +1,7 @@
 mod commands;
 mod config;
 mod creds;
+mod error;
 mod events;
 mod localfs;
 mod sessions;

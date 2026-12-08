@@ -3,6 +3,7 @@ import { ref, watch, computed } from "vue";
 import { X, FolderOpen } from "lucide-vue-next";
 import { open } from "@tauri-apps/plugin-dialog";
 import { store, upsertSession, type SessionMeta } from "../store";
+import { errText } from "../utils/error";
 
 const form = ref({
   name: "",
@@ -86,7 +87,7 @@ async function submit() {
   try {
     await upsertSession(payload);
   } catch (e: any) {
-    err.value = typeof e === "string" ? e : (e?.message ?? "保存失败");
+    err.value = errText(e, "保存失败");
   } finally {
     busy.value = false;
   }

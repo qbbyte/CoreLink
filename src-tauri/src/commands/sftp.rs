@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, State};
 
+use crate::error::AppResult;
 use crate::ssh::sftp::{self, RemoteEntry, SftpStatus};
 use crate::ssh::SshState;
 
@@ -15,7 +16,7 @@ pub async fn sftp_list(
     state: State<'_, SshState>,
     id: String,
     path: String,
-) -> Result<Vec<RemoteEntry>, String> {
+) -> AppResult<Vec<RemoteEntry>> {
     sftp::list(state.inner(), &id, path).await
 }
 
@@ -24,7 +25,7 @@ pub async fn sftp_mkdir(
     state: State<'_, SshState>,
     id: String,
     path: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     sftp::mkdir(state.inner(), &id, path).await
 }
 
@@ -34,7 +35,7 @@ pub async fn sftp_rename(
     id: String,
     from: String,
     to: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     sftp::rename(state.inner(), &id, from, to).await
 }
 
@@ -44,7 +45,7 @@ pub async fn sftp_remove(
     id: String,
     path: String,
     dir: bool,
-) -> Result<(), String> {
+) -> AppResult<()> {
     sftp::remove(state.inner(), &id, path, dir).await
 }
 
@@ -55,7 +56,7 @@ pub async fn sftp_check_conflict(
     id: String,
     local_paths: Vec<String>,
     remote_dir: String,
-) -> Result<Vec<String>, String> {
+) -> AppResult<Vec<String>> {
     sftp::check_conflict(state.inner(), &id, local_paths, remote_dir).await
 }
 
@@ -67,7 +68,7 @@ pub async fn sftp_upload(
     id: String,
     local_paths: Vec<String>,
     remote_dir: String,
-) -> Result<Vec<String>, String> {
+) -> AppResult<Vec<String>> {
     sftp::upload(&app, state.inner(), &id, local_paths, remote_dir).await
 }
 
@@ -79,11 +80,11 @@ pub async fn sftp_download(
     id: String,
     remote_paths: Vec<String>,
     local_dir: String,
-) -> Result<Vec<String>, String> {
+) -> AppResult<Vec<String>> {
     sftp::download(&app, state.inner(), &id, remote_paths, local_dir).await
 }
 
 #[tauri::command]
-pub fn transfer_cancel(tid: String) -> Result<(), String> {
+pub fn transfer_cancel(tid: String) -> AppResult<()> {
     sftp::cancel(&tid)
 }

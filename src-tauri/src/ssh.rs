@@ -18,6 +18,7 @@ use crate::config::{
     KEEPALIVE_MAX_MISSED, PTY_COLS_RANGE, PTY_ROWS_RANGE, TERM_TYPE,
 };
 use crate::events::{self, PtyData, PtyExit};
+use crate::error::{AppError, AppResult};
 
 // ---------------------------------------------------------------- 主机密钥校验
 
@@ -139,36 +140,6 @@ pub struct ConnectResult {
     pub fingerprint: String,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum ConnectError {
-    HostKeyUnknown {
-        host: String,
-        port: u16,
-        fingerprint: String,
-        #[serde(rename = "keyType")]
-        key_type: String,
-    },
-    HostKeyMismatch {
-        host: String,
-        port: u16,
-        fingerprint: String,
-        #[serde(rename = "storedFingerprint")]
-        stored_fingerprint: String,
-    },
-    Other {
-        message: String,
-    },
-}
-
-impl ConnectError {
-    fn other(msg: impl Into<String>) -> Self {
-        ConnectError::Other {
-            message: msg.into(),
-        }
-    }
-}
-
 /// PTY 事件循环的输入指令。
 pub(crate) enum Cmd {
     Data(Vec<u8>),
@@ -234,9 +205,9 @@ pub(crate) async fn connect(
     app: &AppHandle,
     state: &SshState,
     opts: ConnectOpts,
-) -> Result<ConnectResult, ConnectError> {
+) -> AppResult<ConnectResult> {
     if opts.host.trim().is_empty() {
-        return Err(ConnectError::other("主机地址不能为空"));
+        return Err(AppError::other("主机地址不能为空"));
     }
 
     let hostkey = known_hosts::host_key(&opts.host, opts.port);
@@ -265,7 +236,7 @@ pub(crate) async fn connect(
     .await
     {
         Err(_) => {
-            return Err(ConnectError::other(format!(
+            return Err(AppError::other(format!(
                 "连接超时：{} 秒内未建立连接，检查网络、端口或防火墙",
                 CONNECT_TIMEOUT.as_secs()
             )))
@@ -274,7 +245,7 @@ pub(crate) async fn connect(
         Ok(Err(e)) => {
             let recorded = outcome.lock().ok().and_then(|g| g.clone());
             return Err(match recorded {
-                Some(o) if o.state == KeyState::Unknown => ConnectError::HostKeyUnknown {
+                Some(o) if o.state == KeyState::Unknown => AppError::HostKeyUnknown {
                     host: opts.host.clone(),
                     port: opts.port,
                     fingerprint: o.fingerprint.clone(),
@@ -285,13 +256,13 @@ pub(crate) async fn connect(
                         .unwrap_or("unknown")
                         .to_string(),
                 },
-                Some(o) if o.state == KeyState::Mismatch => ConnectError::HostKeyMismatch {
+                Some(o) if o.state == KeyState::Mismatch => AppError::HostKeyMismatch {
                     host: opts.host.clone(),
                     port: opts.port,
                     fingerprint: o.fingerprint.clone(),
                     stored_fingerprint: o.stored_fingerprint.clone(),
                 },
-                _ => ConnectError::other(format!("连接失败：{e}")),
+                _ => AppError::other(format!("连接失败：{e}")),
             });
         }
     };
@@ -317,7 +288,7 @@ pub(crate) async fn connect(
                 .as_deref()
                 .filter(|p| !p.is_empty());
             let key = load_secret_key(path, passphrase)
-                .map_err(|e| ConnectError::other(format!("读取私钥失败：{e}")))?;
+                .map_err(|e| AppError::other(format!("读取私钥失败：{e}")))?;
             // RSA 私钥要挑服务器支持的最强哈希，否则老服务器会直接拒绝
             let hash = if key.algorithm().is_rsa() {
                 handle
@@ -336,16 +307,16 @@ pub(crate) async fn connect(
                     PrivateKeyWithHashAlg::new(Arc::new(key), hash),
                 )
                 .await
-                .map_err(|e| ConnectError::other(format!("私钥认证失败：{e}")))?
+                .map_err(|e| AppError::other(format!("私钥认证失败：{e}")))?
         }
         None => handle
             .authenticate_password(opts.user.clone(), opts.password.clone())
             .await
-            .map_err(|e| ConnectError::other(format!("认证失败：{e}")))?,
+            .map_err(|e| AppError::other(format!("认证失败：{e}")))?,
     };
 
     if !auth.success() {
-        return Err(ConnectError::other(match key_path {
+        return Err(AppError::other(match key_path {
             Some(_) => "认证失败：服务器拒绝了该私钥（确认公钥已加入 authorized_keys）",
             None => "认证失败：用户名或密码错误",
         }));
@@ -354,7 +325,7 @@ pub(crate) async fn connect(
     let mut channel = handle
         .channel_open_session()
         .await
-        .map_err(|e| ConnectError::other(format!("打开会话通道失败：{e}")))?;
+        .map_err(|e| AppError::other(format!("打开会话通道失败：{e}")))?;
 
     channel
         .request_pty(
@@ -367,12 +338,12 @@ pub(crate) async fn connect(
             &[],
         )
         .await
-        .map_err(|e| ConnectError::other(format!("申请 PTY 失败：{e}")))?;
+        .map_err(|e| AppError::other(format!("申请 PTY 失败：{e}")))?;
 
     channel
         .request_shell(true)
         .await
-        .map_err(|e| ConnectError::other(format!("启动 shell 失败：{e}")))?;
+        .map_err(|e| AppError::other(format!("启动 shell 失败：{e}")))?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, mut rx) = mpsc::channel::<Cmd>(64);
@@ -383,7 +354,7 @@ pub(crate) async fn connect(
             session: Arc::new(session),
             cwd,
         },
-        Err(e) => sftp::Slot::Failed { message: e },
+        Err(e) => sftp::Slot::Failed { message: e.to_string() },
     };
     state.set_slot(&id, slot);
 
@@ -428,7 +399,7 @@ pub(crate) async fn connect(
     state
         .sessions
         .lock()
-        .map_err(|_| ConnectError::other("会话表锁定失败"))?
+        .map_err(|_| AppError::other("会话表锁定失败"))?
         .insert(id.clone(), SessionEntry { tx });
 
     Ok(ConnectResult {
@@ -443,12 +414,12 @@ pub(crate) async fn write_input(
     state: &SshState,
     id: &str,
     data: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     match state.sender(id) {
         Some(tx) => tx
             .send(Cmd::Data(data.into_bytes()))
             .await
-            .map_err(|_| "会话已关闭".to_string()),
+            .map_err(|_| AppError::not_connected("会话已关闭")),
         None => Err("会话不存在".into()),
     }
 }
@@ -459,7 +430,7 @@ pub(crate) async fn resize(
     id: &str,
     cols: u32,
     rows: u32,
-) -> Result<(), String> {
+) -> AppResult<()> {
     if let Some(tx) = state.sender(id) {
         let _ = tx.send(Cmd::Resize(cols.max(1), rows.max(1))).await;
     }
@@ -467,7 +438,7 @@ pub(crate) async fn resize(
 }
 
 /// 主动断开：移出会话表、丢弃 SFTP 通道、通知事件循环退出。
-pub(crate) async fn disconnect(state: &SshState, id: &str) -> Result<(), String> {
+pub(crate) async fn disconnect(state: &SshState, id: &str) -> AppResult<()> {
     let entry = state
         .sessions
         .lock()
@@ -490,8 +461,8 @@ pub(crate) fn forget_host(
     state: &SshState,
     host: &str,
     port: u16,
-) -> Result<(), String> {
+) -> AppResult<()> {
     let hostkey = known_hosts::host_key(host, port);
     known_hosts::remove(state.known_path(), &hostkey)
-        .map_err(|e| format!("写入 known_hosts 失败：{e}"))
+        .map_err(|e| AppError::other(format!("写入 known_hosts 失败：{e}")))
 }

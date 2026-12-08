@@ -2,6 +2,7 @@ import { reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { errText } from "./utils/error";
 
 export type ConnStatus = "offline" | "connecting" | "online" | "error";
 
@@ -405,7 +406,7 @@ export async function syncSftp() {
     store.sftp.status = "ready";
     await listDir(st.cwd);
   } catch (e: any) {
-    resetSftp("error", typeof e === "string" ? e : (e?.message ?? "SFTP 初始化失败"));
+    resetSftp("error", errText(e, "SFTP 初始化失败"));
   }
 }
 
@@ -420,7 +421,7 @@ export async function listDir(path: string) {
     store.sftp.selected = [];
     store.sftp.status = "ready";
   } catch (e: any) {
-    store.sftp.error = typeof e === "string" ? e : (e?.message ?? "读取目录失败");
+    store.sftp.error = errText(e, "读取目录失败");
   } finally {
     store.sftp.loading = false;
   }

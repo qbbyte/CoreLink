@@ -1,5 +1,6 @@
 //! 系统凭据库相关命令。
 
+use crate::error::AppResult;
 use crate::creds::{self, CredResult};
 
 #[tauri::command]
@@ -8,7 +9,7 @@ pub fn cred_save(
     port: u16,
     user: String,
     password: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     creds::save(&host, port, &user, &password)
 }
 
@@ -18,6 +19,6 @@ pub fn cred_get(host: String, port: u16, user: String) -> CredResult {
 }
 
 #[tauri::command]
-pub fn cred_delete(host: String, port: u16, user: String) -> Result<(), String> {
+pub fn cred_delete(host: String, port: u16, user: String) -> AppResult<()> {
     creds::delete(&host, port, &user)
 }

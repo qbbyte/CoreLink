@@ -16,6 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::ClientHandler;
 use super::SshState;
 use crate::config::{TRANSFER_CHUNK, TRANSFER_TICK};
+use crate::error::{AppError, AppResult};
 use crate::events::{self, TransferProgress};
 
 /// 每个会话的 SFTP 通道状态，连接时即确定
@@ -92,18 +93,18 @@ fn base_name(p: &str) -> String {
         .to_string()
 }
 
-async fn session_of(state: &SshState, id: &str) -> Result<Arc<SftpSession>, String> {
+async fn session_of(state: &SshState, id: &str) -> AppResult<Arc<SftpSession>> {
     match state.slot_of(id) {
         Some(Slot::Ready { session, .. }) => Ok(session),
-        Some(Slot::Failed { message }) => Err(message),
-        None => Err("SFTP 通道未打开".to_string()),
+        Some(Slot::Failed { message }) => Err(message.into()),
+        None => Err("SFTP 通道未打开".into()),
     }
 }
 
 // ---------------------------------------------------------------- 通道
 
 /// 连接建立时调用：在同一条 SSH 连接上打开 sftp subsystem 通道。
-pub(crate) async fn open(handle: &Handle<ClientHandler>) -> Result<(SftpSession, String), String> {
+pub(crate) async fn open(handle: &Handle<ClientHandler>) -> AppResult<(SftpSession, String)> {
     let chan = handle
         .channel_open_session()
         .await
@@ -150,7 +151,7 @@ pub(crate) async fn list(
     state: &SshState,
     id: &str,
     path: String,
-) -> Result<Vec<RemoteEntry>, String> {
+) -> AppResult<Vec<RemoteEntry>> {
     let sftp = session_of(state, id).await?;
     let target = if path.trim().is_empty() { ".".to_string() } else { path };
 
@@ -189,11 +190,11 @@ pub(crate) async fn list(
     Ok(out)
 }
 
-pub(crate) async fn mkdir(state: &SshState, id: &str, path: String) -> Result<(), String> {
+pub(crate) async fn mkdir(state: &SshState, id: &str, path: String) -> AppResult<()> {
     let sftp = session_of(state, id).await?;
     sftp.create_dir(path)
         .await
-        .map_err(|e| format!("新建目录失败：{e}"))
+        .map_err(|e| AppError::other(format!("新建目录失败：{e}")))
 }
 
 pub(crate) async fn rename(
@@ -201,11 +202,11 @@ pub(crate) async fn rename(
     id: &str,
     from: String,
     to: String,
-) -> Result<(), String> {
+) -> AppResult<()> {
     let sftp = session_of(state, id).await?;
     sftp.rename(from, to)
         .await
-        .map_err(|e| format!("重命名失败：{e}"))
+        .map_err(|e| AppError::other(format!("重命名失败：{e}")))
 }
 
 pub(crate) async fn remove(
@@ -213,16 +214,16 @@ pub(crate) async fn remove(
     id: &str,
     path: String,
     dir: bool,
-) -> Result<(), String> {
+) -> AppResult<()> {
     let sftp = session_of(state, id).await?;
     if dir {
         sftp.remove_dir(path)
             .await
-            .map_err(|e| format!("删除目录失败（非空目录不会递归删除）：{e}"))
+            .map_err(|e| AppError::other(format!("删除目录失败（非空目录不会递归删除）：{e}")))
     } else {
         sftp.remove_file(path)
             .await
-            .map_err(|e| format!("删除文件失败：{e}"))
+            .map_err(|e| AppError::other(format!("删除文件失败：{e}")))
     }
 }
 
@@ -246,7 +247,7 @@ fn finish(tid: &str) {
     }
 }
 
-pub(crate) fn cancel(tid: &str) -> Result<(), String> {
+pub(crate) fn cancel(tid: &str) -> AppResult<()> {
     if let Ok(m) = transfers().lock() {
         if let Some(t) = m.get(tid) {
             t.cancel.store(true, Ordering::Relaxed);
@@ -262,7 +263,7 @@ pub(crate) async fn check_conflict(
     id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
-) -> Result<Vec<String>, String> {
+) -> AppResult<Vec<String>> {
     let sftp = session_of(state, id).await?;
     let mut hit = Vec::new();
     for local in local_paths {
@@ -282,7 +283,7 @@ pub(crate) async fn upload(
     id: &str,
     local_paths: Vec<String>,
     remote_dir: String,
-) -> Result<Vec<String>, String> {
+) -> AppResult<Vec<String>> {
     let sftp = session_of(state, id).await?;
     let mut tids = Vec::new();
 
@@ -313,7 +314,7 @@ pub(crate) async fn upload(
             };
             emit(&app, base.clone());
 
-            let result: Result<(), String> = async {
+            let result: AppResult<()> = async {
                 let mut src = tokio::fs::File::open(&path)
                     .await
                     .map_err(|e| format!("打开本地文件失败：{e}"))?;
@@ -371,7 +372,7 @@ pub(crate) async fn upload(
                     &app,
                     TransferProgress {
                         status: "failed".into(),
-                        error: Some(e),
+                        error: Some(e.to_string()),
                         ..base
                     },
                 ),
@@ -390,7 +391,7 @@ pub(crate) async fn download(
     id: &str,
     remote_paths: Vec<String>,
     local_dir: String,
-) -> Result<Vec<String>, String> {
+) -> AppResult<Vec<String>> {
     let sftp = session_of(state, id).await?;
     let mut tids = Vec::new();
 
@@ -424,7 +425,7 @@ pub(crate) async fn download(
             };
             emit(&app, base.clone());
 
-            let result: Result<(), String> = async {
+            let result: AppResult<()> = async {
                 let mut src = sftp
                     .open(remote.as_str())
                     .await
@@ -480,7 +481,7 @@ pub(crate) async fn download(
                     &app,
                     TransferProgress {
                         status: "failed".into(),
-                        error: Some(e),
+                        error: Some(e.to_string()),
                         ..base
                     },
                 ),

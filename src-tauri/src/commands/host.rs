@@ -2,6 +2,7 @@
 
 use tauri::State;
 
+use crate::error::AppResult;
 use crate::ssh::{self, SshState};
 
 /// known_hosts 文件路径，设置面板里展示给用户。
@@ -12,6 +13,6 @@ pub fn known_hosts_path(state: State<'_, SshState>) -> String {
 
 /// 移除某主机的旧指纹，用于指纹变更后重新信任。
 #[tauri::command]
-pub fn forget_host(state: State<'_, SshState>, host: String, port: u16) -> Result<(), String> {
+pub fn forget_host(state: State<'_, SshState>, host: String, port: u16) -> AppResult<()> {
     ssh::forget_host(state.inner(), &host, port)
 }

@@ -39,6 +39,7 @@ import {
   setTermTheme,
   oneLineScript,
 } from "../store";
+import { errText } from "../utils/error";
 
 const props = defineProps<{ tabId: string; active: boolean }>();
 
@@ -154,7 +155,7 @@ async function toggleRemember() {
     }
     await upsertSession({ ...m, savePassword: next });
   } catch (e: any) {
-    errMsg.value = typeof e === "string" ? e : (e?.message ?? "保存失败");
+    errMsg.value = errText(e, "保存失败");
   }
 }
 
@@ -375,7 +376,7 @@ async function copySelection() {
   try {
     await writeText(sel);
   } catch (e: any) {
-    errMsg.value = typeof e === "string" ? e : "复制失败";
+    errMsg.value = errText(e, "复制失败");
   }
 }
 
@@ -385,7 +386,7 @@ async function pasteFromClipboard() {
     // 走 xterm.paste，能尊重远端的 bracketed paste 模式
     if (text) term?.paste(text);
   } catch (e: any) {
-    errMsg.value = typeof e === "string" ? e : "读取剪贴板失败";
+    errMsg.value = errText(e, "读取剪贴板失败");
   }
 }
 

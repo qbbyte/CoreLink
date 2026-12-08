@@ -5,20 +5,21 @@ use keyring::Entry;
 use serde::Serialize;
 
 use crate::config::CRED_SERVICE;
+use crate::error::{AppError, AppResult};
 
-fn entry(host: &str, port: u16, user: &str) -> Result<Entry, String> {
+fn entry(host: &str, port: u16, user: &str) -> AppResult<Entry> {
     let account = format!("{user}@{host}:{port}");
-    Entry::new(CRED_SERVICE, &account).map_err(|e| format!("打开凭据库失败：{e}"))
+    Entry::new(CRED_SERVICE, &account).map_err(|e| AppError::other(format!("打开凭据库失败：{e}")))
 }
 
 /// 写入系统凭据库。
-pub(crate) fn save(host: &str, port: u16, user: &str, password: &str) -> Result<(), String> {
+pub(crate) fn save(host: &str, port: u16, user: &str, password: &str) -> AppResult<()> {
     if password.is_empty() {
         return Err("密码为空".into());
     }
     entry(host, port, user)?
         .set_password(password)
-        .map_err(|e| format!("保存到系统凭据库失败：{e}"))
+        .map_err(|e| AppError::other(format!("保存到系统凭据库失败：{e}")))
 }
 
 /// 取不到（没保存过）时返回空字符串而不是报错，前端据此回退到手输。
@@ -32,7 +33,7 @@ pub struct CredResult {
 pub(crate) fn get(host: &str, port: u16, user: &str) -> CredResult {
     match entry(host, port, user).and_then(|e| {
         e.get_password()
-            .map_err(|err| format!("读取凭据失败：{err}"))
+            .map_err(|err| AppError::other(format!("读取凭据失败：{err}")))
     }) {
         Ok(password) => CredResult {
             password,
@@ -46,13 +47,13 @@ pub(crate) fn get(host: &str, port: u16, user: &str) -> CredResult {
 }
 
 /// 删除密码；本来就不存在不算失败。
-pub(crate) fn delete(host: &str, port: u16, user: &str) -> Result<(), String> {
+pub(crate) fn delete(host: &str, port: u16, user: &str) -> AppResult<()> {
     let e = entry(host, port, user)?;
     match e.delete_credential() {
         Ok(()) => Ok(()),
         // 本来就没有，不算失败
         Err(keyring::Error::NoEntry) => Ok(()),
-        Err(err) => Err(format!("删除凭据失败：{err}")),
+        Err(err) => Err(AppError::other(format!("删除凭据失败：{err}"))),
     }
 }
 

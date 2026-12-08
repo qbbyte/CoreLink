@@ -39,6 +39,7 @@ import {
   resolveUpload,
   type RemoteEntry,
 } from "../store";
+import { errText } from "../utils/error";
 
 const connected = computed(() => store.conn.status === "online");
 const ready = computed(() => store.sftp.status === "ready");
@@ -344,7 +345,7 @@ async function commitEdit() {
     else if (ed.base) await renameEntry(ed.base.path, name);
     editing.value = null;
   } catch (e: any) {
-    store.sftp.error = typeof e === "string" ? e : (e?.message ?? "操作失败");
+    store.sftp.error = errText(e, "操作失败");
   } finally {
     busy.value = false;
   }
@@ -372,7 +373,7 @@ async function doDelete() {
   try {
     await removeEntry(e);
   } catch (err: any) {
-    store.sftp.error = typeof err === "string" ? err : (err?.message ?? "删除失败");
+    store.sftp.error = errText(err, "删除失败");
   } finally {
     busy.value = false;
   }

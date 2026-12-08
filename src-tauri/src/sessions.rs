@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::config::{APP_DIR, SESSIONS_FILE};
+use crate::error::{AppError, AppResult};
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +43,7 @@ fn file_path() -> PathBuf {
     base_dir().join(SESSIONS_FILE)
 }
 
-fn read_all() -> Result<Vec<SessionMeta>, String> {
+fn read_all() -> AppResult<Vec<SessionMeta>> {
     let path = file_path();
     if !path.exists() {
         return Ok(Vec::new());
@@ -51,10 +52,10 @@ fn read_all() -> Result<Vec<SessionMeta>, String> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    serde_json::from_str(&text).map_err(|e| format!("解析会话文件失败：{e}"))
+    serde_json::from_str(&text).map_err(|e| AppError::other(format!("解析会话文件失败：{e}")))
 }
 
-fn write_all(list: &[SessionMeta]) -> Result<(), String> {
+fn write_all(list: &[SessionMeta]) -> AppResult<()> {
     let dir = base_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败：{e}"))?;
     let path = file_path();
@@ -66,12 +67,12 @@ fn write_all(list: &[SessionMeta]) -> Result<(), String> {
 }
 
 /// 读取全部会话。
-pub(crate) fn list() -> Result<Vec<SessionMeta>, String> {
+pub(crate) fn list() -> AppResult<Vec<SessionMeta>> {
     read_all()
 }
 
 /// 新增或更新（按 id 判定），返回写入后的完整列表。
-pub(crate) fn upsert(meta: SessionMeta) -> Result<Vec<SessionMeta>, String> {
+pub(crate) fn upsert(meta: SessionMeta) -> AppResult<Vec<SessionMeta>> {
     let mut list = read_all()?;
     let mut meta = meta;
     meta.name = meta.name.trim().to_string();
@@ -96,7 +97,7 @@ pub(crate) fn upsert(meta: SessionMeta) -> Result<Vec<SessionMeta>, String> {
         Some(old) => *old = meta,
         None => {
             if list.iter().any(|s| s.name == meta.name) {
-                return Err(format!("已存在同名会话：{}", meta.name));
+                return Err(format!("已存在同名会话：{}", meta.name).into());
             }
             list.push(meta);
         }
@@ -106,7 +107,7 @@ pub(crate) fn upsert(meta: SessionMeta) -> Result<Vec<SessionMeta>, String> {
 }
 
 /// 删除指定会话，返回剩余列表。
-pub(crate) fn delete(id: &str) -> Result<Vec<SessionMeta>, String> {
+pub(crate) fn delete(id: &str) -> AppResult<Vec<SessionMeta>> {
     let mut list = read_all()?;
     list.retain(|s| s.id != id);
     write_all(&list)?;
