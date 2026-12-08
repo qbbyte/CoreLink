@@ -14,6 +14,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { ptyInput, ptyResize } from "../../api/ssh";
 import { setTermTheme, store } from "../../store";
 
@@ -123,7 +124,15 @@ export function useTerminalInstance(opts: {
 
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon());
+    // Tauri webview 不实现 window.open，默认 handler 点了没反应，
+    // 得显式交给系统浏览器。只放行 http/https：终端输出里的链接不可信，
+    // 不让 file:// 或自定义 scheme 顺着这条路上桌。
+    term.loadAddon(
+      new WebLinksAddon((_event, uri) => {
+        if (!/^https?:\/\//i.test(uri)) return;
+        void openUrl(uri).catch(() => {});
+      })
+    );
 
     // 宽度表升级到 Unicode 11：中文、emoji、零宽字符的列宽才算得准
     const unicode11 = new Unicode11Addon();
