@@ -143,8 +143,8 @@ function close() {
         </label>
 
         <p class="note">
-          只对当前会话生效，不会改动服务器上的文件。想永久生效，把这段写进
-          <span class="mono">~/.bashrc</span>。执行时多行会合并成一条命令，注释行会被忽略。
+          只对当前会话生效，不改服务器文件；<strong>模板改动需重新连接才生效</strong>，已在线的终端不会变。
+          想永久生效请写进 <span class="mono">~/.bashrc</span>。
         </p>
 
         <div class="sec-title">本地数据</div>
