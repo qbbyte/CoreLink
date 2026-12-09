@@ -65,7 +65,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             <span class="side-label">{{ t.label }}</span>
           </button>
         </nav>
-        <div class="side-foot tabular">coreLink 0.1.0</div>
+        <div class="side-foot tabular">CoreTerm 0.1.0</div>
       </aside>
 
       <!-- 右栏：当前分组内容 -->

@@ -164,7 +164,7 @@
 | F-92 | 主题 | P0 | v1 仅提供浅色主题，全局无深色残留；token 层预留深色扩展位，v2 补齐时不改组件 |
 | F-93 | 系统托盘 | P1 | 最小化到托盘；托盘菜单可快速连接最近会话 |
 | F-94 | 全局快捷键 | P1 | 呼出主窗口、新建会话；冲突时提示 |
-| F-95 | 命令行入口 | P1 | `corelink ssh user@host`、`corelink sftp user@host:/path` 可唤起并直连 |
+| F-95 | 命令行入口 | P1 | `coreterm ssh user@host`、`coreterm sftp user@host:/path` 可唤起并直连 |
 | F-96 | 设置面板 | P1 | 终端/传输/网络/外观/快捷键/安全 六组配置，改动即生效并持久化 |
 | F-97 | URI Scheme | P2 | 注册 `ssh://` `sftp://`，从浏览器点击可唤起 |
 | F-98 | 国际化 | P2 | 中文、英文；语言切换无需重启 |

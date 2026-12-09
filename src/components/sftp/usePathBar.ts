@@ -9,6 +9,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { listDir, store } from "../../store";
 
+// key 保留旧前缀，改名不让用户的历史路径清空，理由见 stores/persist.ts
 const PATH_HISTORY_KEY = "corelink.pathHistory";
 const PATH_HISTORY_MAX = 12;
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{APP_DIR, KNOWN_HOSTS_FILE};
 
-/// 默认落到 `%APPDATA%\coreLink\known_hosts`（Linux/macOS 落 `~/coreLink/known_hosts`）。
+/// 默认落到 `%APPDATA%\CoreTerm\known_hosts`（Linux/macOS 落 `~/CoreTerm/known_hosts`）。
 pub fn default_path() -> PathBuf {
     let base = std::env::var("APPDATA")
         .ok()

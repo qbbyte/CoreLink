@@ -2,7 +2,7 @@ import type { UserConfig } from "unocss";
 import { defineConfig, presetUno, presetAttributify } from "unocss";
 
 /**
- * coreLink · UnoCSS 配置（仅浅色主题）
+ * CoreTerm · UnoCSS 配置（仅浅色主题）
  * 与 design-system/tokens.css 一一对应，改色只改 tokens.css 的来源变量。
  */
 export default defineConfig({

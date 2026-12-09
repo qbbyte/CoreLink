@@ -12,6 +12,7 @@
 
 import { onBeforeUnmount, onMounted, ref, type Ref } from "vue";
 
+// key 保留旧前缀，改名不让用户拖过的布局重置，理由见 stores/persist.ts
 const STORAGE_KEY = "corelink:layout";
 
 export type ResizerAxis = "x" | "y";

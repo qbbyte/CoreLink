@@ -52,7 +52,7 @@ watch(
   <header class="title-bar glass-bar">
     <div class="brand" data-tauri-drag-region>
       <span class="logo" aria-hidden="true"></span>
-      <span class="brand-name" data-tauri-drag-region>coreLink</span>
+      <span class="brand-name" data-tauri-drag-region>CoreTerm</span>
     </div>
 
     <nav ref="tabsRef" class="tabs" @wheel="onTabsWheel">

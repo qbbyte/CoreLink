@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "coreLink",
+  "productName": "CoreTerm",
   "version": "0.1.0",
   "identifier": "com.corelink.app",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "coreLink",
+        "title": "CoreTerm",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,

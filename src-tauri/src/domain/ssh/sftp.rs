@@ -1071,7 +1071,7 @@ mod tests {
 
     #[test]
     fn walks_local_tree_with_nested_dirs() {
-        let root = std::env::temp_dir().join(format!("corelink-walk-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("coreterm-walk-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("sub/deep")).unwrap();
         std::fs::create_dir_all(root.join("empty")).unwrap();
         std::fs::write(root.join("a.txt"), b"12345").unwrap();
