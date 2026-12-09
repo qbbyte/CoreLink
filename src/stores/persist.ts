@@ -7,14 +7,10 @@
 
 import type { TermFont, TermTheme } from "../types";
 
-/**
- * localStorage 的 key 沿用改名前的 `corelink.` 前缀：它们是内部标识，用户看不到，
- * 改前缀只会让已有用户的主题、字体、登录脚本凭空重置。对外叫 CoreTerm，对内照旧。
- */
-const KEY_FONT = "corelink.termFont";
-const KEY_THEME = "corelink.termTheme";
-const KEY_SCRIPT = "corelink.loginScript";
-const KEY_CLEAR = "corelink.loginScriptClear";
+const KEY_FONT = "coreterm.termFont";
+const KEY_THEME = "coreterm.termTheme";
+const KEY_SCRIPT = "coreterm.loginScript";
+const KEY_CLEAR = "coreterm.loginScriptClear";
 
 /**
  * 旧版「冒号风格」模板（`\u@\h:` + 绿色）已下线：命中这条特征就当作空脚本，

@@ -14,9 +14,6 @@ use domain::ssh::SshState;
 /// 上下文初始化失败（`tauri.conf.json` 或图标资源缺失）或事件循环异常退出时 panic，
 /// 属于不可恢复错误。
 pub fn run() {
-    // 改名后首次启动把旧数据目录搬过来，必须在任何读配置的路径之前完成
-    domain::migrate::run_once();
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())

@@ -4,24 +4,12 @@
 use keyring::Entry;
 use serde::Serialize;
 
-use crate::config::{CRED_SERVICE, CRED_SERVICE_LEGACY};
+use crate::config::CRED_SERVICE;
 use crate::error::{AppError, AppResult};
 
-fn entry_as(service: &str, host: &str, port: u16, user: &str) -> AppResult<Entry> {
-    let account = format!("{user}@{host}:{port}");
-    Entry::new(service, &account).map_err(|e| AppError::other(format!("打开凭据库失败：{e}")))
-}
-
 fn entry(host: &str, port: u16, user: &str) -> AppResult<Entry> {
-    entry_as(CRED_SERVICE, host, port, user)
-}
-
-/// 按指定服务名取密码，取不到（没存过或服务名不对）返回 `None`。
-fn read(service: &str, host: &str, port: u16, user: &str) -> Option<String> {
-    entry_as(service, host, port, user)
-        .ok()?
-        .get_password()
-        .ok()
+    let account = format!("{user}@{host}:{port}");
+    Entry::new(CRED_SERVICE, &account).map_err(|e| AppError::other(format!("打开凭据库失败：{e}")))
 }
 
 /// 写入系统凭据库。
@@ -42,44 +30,30 @@ pub struct CredResult {
 }
 
 /// 读取密码；未保存时 `found = false`。
-///
-/// 改名（coreLink → CoreTerm）后服务名变了，旧条目还挂在旧服务名下：新名读不到
-/// 就回落到旧名，读到了顺手按新名重存一份，之后走快路径。
 pub(crate) fn get(host: &str, port: u16, user: &str) -> CredResult {
-    if let Some(password) = read(CRED_SERVICE, host, port, user) {
-        return CredResult {
+    match entry(host, port, user).and_then(|e| {
+        e.get_password()
+            .map_err(|err| AppError::other(format!("读取凭据失败：{err}")))
+    }) {
+        Ok(password) => CredResult {
             password,
             found: true,
-        };
-    }
-
-    if let Some(password) = read(CRED_SERVICE_LEGACY, host, port, user) {
-        let _ = save(host, port, user, &password);
-        return CredResult {
-            password,
-            found: true,
-        };
-    }
-
-    CredResult {
-        password: String::new(),
-        found: false,
+        },
+        Err(_) => CredResult {
+            password: String::new(),
+            found: false,
+        },
     }
 }
 
-/// 删除密码；本来就不存在不算失败。新旧服务名一起清，避免旧条目残留。
+/// 删除密码；本来就不存在不算失败。
 pub(crate) fn delete(host: &str, port: u16, user: &str) -> AppResult<()> {
-    for service in [CRED_SERVICE, CRED_SERVICE_LEGACY] {
-        let Ok(e) = entry_as(service, host, port, user) else {
-            continue;
-        };
-        match e.delete_credential() {
-            // 本来就没有，不算失败
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(err) => return Err(AppError::other(format!("删除凭据失败：{err}"))),
-        }
+    let e = entry(host, port, user)?;
+    match e.delete_credential() {
+        // 本来就没有，不算失败
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(err) => Err(AppError::other(format!("删除凭据失败：{err}"))),
     }
-    Ok(())
 }
 
 #[cfg(test)]

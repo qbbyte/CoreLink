@@ -65,9 +65,6 @@ pub const MAX_EXEC_BYTES: usize = 512 * 1024;
 /// 应用数据目录名（`%APPDATA%\CoreTerm`、`~/.local/share/CoreTerm` 等）。
 pub const APP_DIR: &str = "CoreTerm";
 
-/// 改名前的数据目录名。只在启动迁移时引用，新代码一律用 [`APP_DIR`]。
-pub const APP_DIR_LEGACY: &str = "coreLink";
-
 /// 会话配置文件。
 pub const SESSIONS_FILE: &str = "sessions.json";
 
@@ -76,6 +73,3 @@ pub const KNOWN_HOSTS_FILE: &str = "known_hosts";
 
 /// 系统凭据库里使用的服务名。
 pub const CRED_SERVICE: &str = "CoreTerm";
-
-/// 改名前的凭据服务名。读取时兜底尝试，避免已保存的密码因为改名读不到。
-pub const CRED_SERVICE_LEGACY: &str = "coreLink";
