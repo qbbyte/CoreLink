@@ -254,6 +254,17 @@
 .sftp .rows {
   flex: 1 1 auto;
 }
+/* 虚拟滚动：v-body 只用总高度撑开滚动条，真实行都在 v-win 里整体位移 */
+.sftp .v-body {
+  position: relative;
+}
+.sftp .v-win {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
+}
 .sftp .row-file {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(56px, 6vw, 80px) clamp(112px, 9vw, 132px);

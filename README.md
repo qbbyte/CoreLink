@@ -58,8 +58,10 @@ src/
   utils/error.ts        统一错误文案（AppError → 可读消息）
   utils/bytes.ts        base64 → 字节、按编码标签建 TextDecoder
   utils/transfer.ts     传输进度与状态标签（抽成纯函数，便于脱离组件单测）
+  utils/virtual.ts      虚拟滚动的可视区间计算（空表、滚到底、不足一屏都有用例）
   composables/
     useResizer.ts       分隔条拖拽：pointer + rAF 节流，尺寸写 CSS 变量并记到 localStorage
+    useVirtualList.ts   定高行虚拟滚动：只渲染可视区，滚动时只改 transform
   styles/app.css        全局布局、原子类、状态圆点
   components/
     TitleBar.vue        自绘标题栏 + 标签条 + 窗控
