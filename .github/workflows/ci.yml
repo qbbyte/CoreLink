@@ -16,7 +16,7 @@ env:
 
 jobs:
   web:
-    name: 前端 · 类型与构建
+    name: 前端 · 类型、单测与构建
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,7 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
 
   rust:

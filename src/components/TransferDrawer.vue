@@ -2,6 +2,7 @@
 import { ref, computed } from "vue";
 import { ArrowUp, ArrowDown, X, Inbox } from "lucide-vue-next";
 import { store, fmtSize, fmtSpeed, cancelTransfer, clearFinished } from "../store";
+import { labelOf, pctOf } from "../utils/transfer";
 
 /** 由 DrawerShell 托管时隐藏标题行，标题与页签已经在壳上 */
 defineProps<{ embedded?: boolean }>();
@@ -17,23 +18,6 @@ const list = computed(() => {
 const runningCount = computed(
   () => store.transfers.filter((t) => t.status === "running").length
 );
-
-function pct(t: { size: number; transferred: number; status: string }) {
-  if (t.status === "done") return 100;
-  if (!t.size) return 0;
-  return Math.min(100, Math.round((t.transferred / t.size) * 100));
-}
-
-function labelOf(s: string) {
-  switch (s) {
-    case "done":
-      return "完成";
-    case "failed":
-      return "失败";
-    default:
-      return "";
-  }
-}
 
 function cancelAll() {
   store.transfers.filter((t) => t.status === "running").forEach((t) => cancelTransfer(t.id));
@@ -93,7 +77,7 @@ function cancelAll() {
             <span
               class="bar-in"
               :class="{ 'bar-done': t.status === 'done', 'bar-fail': t.status === 'failed' }"
-              :style="{ width: pct(t) + '%' }"
+              :style="{ width: pctOf(t) + '%' }"
             ></span>
           </span>
         </div>

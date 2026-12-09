@@ -57,6 +57,9 @@ src/
   store.ts              兼容层，仅 `export * from "./stores"`
   utils/error.ts        统一错误文案（AppError → 可读消息）
   utils/bytes.ts        base64 → 字节、按编码标签建 TextDecoder
+  utils/transfer.ts     传输进度与状态标签（抽成纯函数，便于脱离组件单测）
+  composables/
+    useResizer.ts       分隔条拖拽：pointer + rAF 节流，尺寸写 CSS 变量并记到 localStorage
   styles/app.css        全局布局、原子类、状态圆点
   components/
     TitleBar.vue        自绘标题栏 + 标签条 + 窗控
@@ -134,12 +137,12 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 | 作业 | 平台 | 内容 |
 | --- | --- | --- |
-| 前端 | Ubuntu | `npm ci` → `vue-tsc --noEmit` → `vite build` |
+| 前端 | Ubuntu | `npm ci` → `vue-tsc --noEmit` → `vitest run` → `vite build` |
 | Rust | Windows | 先构建前端（`generate_context!` 编译期要求 `dist` 存在）→ `cargo clippy --all-targets -- -D warnings` → `cargo test --lib` |
 
 clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，所以警告直接算失败。
-21 项单测覆盖分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写等纯逻辑 —— 领域层不出现 `tauri::`，
-因此能脱离窗口运行。
+Rust 侧 21 项单测覆盖分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写等纯逻辑 —— 领域层不出现 `tauri::`，因此能脱离窗口运行。
+前端 20 项单测跑在 node 下（`vitest.config.ts` 复用 `vite.config`），覆盖大小/速度/时间格式化、错误文案兜底、base64 解码与非法编码回退、传输进度的边界（0 字节、传完但对不齐、超量）。有业务价值的计算都尽量留在 `utils/` 里，组件只做装配。
 
 ## 尚未接入（对应 PRD）
 
