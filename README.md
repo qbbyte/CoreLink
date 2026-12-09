@@ -4,6 +4,22 @@
 
 一体化 SSH 终端 + SFTP 文件管理桌面客户端。Tauri 2 + Rust(russh) + Vue 3 + xterm.js。
 
+## 界面
+
+四列布局：会话树 / 多标签终端 / SFTP 文件面板 / 底部抽屉。侧栏、文件栏、抽屉这三条边界都能拖，尺寸会记住。
+
+![主界面](docs/screenshots/01-main.png)
+
+抽屉里还有两页——资源监控直接读远端 `/proc`，传输队列按任务聚合（传整个目录也只占一条，名字旁边显示文件计数）：
+
+![资源监控](docs/screenshots/02-sys.png)
+
+![传输队列](docs/screenshots/03-transfer.png)
+
+窗口宽度降到 1100px 以下时，文件面板不再挤第四列，改成从右侧滑出的浮层，终端拿回整块宽度：
+
+![窄窗浮层](docs/screenshots/04-narrow.png)
+
 ## 快速开始
 
 ```bash

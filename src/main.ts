@@ -9,4 +9,14 @@ import "./components/settings/settings.css";
 import "./components/sftp/sftp.css";
 import "./components/terminal/terminal.css";
 
+import { store } from "./store";
+
 createApp(App).mount("#app");
+
+/**
+ * 开发期句柄：截图和布局调试时可以直接往 store 里塞数据，看真实渲染效果。
+ * 生产构建里 `import.meta.env.DEV` 恒为 false，这一块会被整段摇掉。
+ */
+if (import.meta.env.DEV) {
+  (window as unknown as { __corelink?: unknown }).__corelink = { store };
+}
