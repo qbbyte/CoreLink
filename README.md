@@ -1,6 +1,6 @@
 # CoreTerm
 
-[![CI](https://github.com/qbbyte/CoreLink/actions/workflows/ci.yml/badge.svg)](https://github.com/qbbyte/CoreLink/actions/workflows/ci.yml)
+[![CI](https://github.com/qbbyte/CoreTerm/actions/workflows/ci.yml/badge.svg)](https://github.com/qbbyte/CoreTerm/actions/workflows/ci.yml)
 
 一体化 SSH 终端 + SFTP 文件管理桌面客户端。Tauri 2 + Rust(russh) + Vue 3 + xterm.js。
 
