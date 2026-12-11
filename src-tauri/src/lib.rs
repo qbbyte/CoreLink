@@ -5,6 +5,7 @@ mod domain;
 mod error;
 mod events;
 
+use domain::logtail::LogTailState;
 use domain::ssh::SshState;
 
 /// 启动应用：注册插件、托管连接状态、挂上全部命令。
@@ -19,15 +20,19 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .manage(SshState::default())
+        .manage(LogTailState::default())
         .invoke_handler(tauri::generate_handler![
             commands::ssh::ssh_connect,
             commands::ssh::pty_input,
             commands::ssh::pty_resize,
             commands::ssh::ssh_disconnect,
+            commands::batch::batch_exec,
             commands::forward::forward_start,
             commands::forward::forward_stop,
             commands::forward::forward_list,
             commands::sysmon::sysmon_snapshot,
+            commands::logtail::log_tail_start,
+            commands::logtail::log_tail_stop,
             commands::ports::port_list,
             commands::host::known_hosts_path,
             commands::host::forget_host,
@@ -38,6 +43,8 @@ pub fn run() {
             commands::sftp::sftp_remove,
             commands::sftp::sftp_read_text,
             commands::sftp::sftp_check_conflict,
+            commands::sftp::sftp_fetch_for_edit,
+            commands::sftp::sftp_push_from_edit,
             commands::sftp::sftp_upload,
             commands::sftp::sftp_download,
             commands::sftp::transfer_cancel,
@@ -45,10 +52,13 @@ pub fn run() {
             commands::session::session_upsert,
             commands::session::session_delete,
             commands::session::sessions_path,
+            commands::session::ssh_config_scan,
             commands::credential::cred_save,
             commands::credential::cred_get,
             commands::credential::cred_delete,
             commands::local_fs::local_stat,
+            commands::local_fs::local_list_dir,
+            commands::local_fs::local_write_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CoreTerm");

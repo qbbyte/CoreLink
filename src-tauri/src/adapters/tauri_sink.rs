@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter};
 
-use crate::events::{self, EventSink, PtyData, PtyExit, TransferProgress};
+use crate::events::{self, EventSink, LogData, LogExit, PtyData, PtyExit, TransferProgress};
 
 /// 包一层 `AppHandle`，让领域层不必认识 Tauri。
 pub struct TauriSink {
@@ -33,5 +33,13 @@ impl EventSink for TauriSink {
 
     fn transfer(&self, payload: TransferProgress) {
         let _ = self.app.emit(events::SFTP_PROGRESS, payload);
+    }
+
+    fn log_data(&self, payload: LogData) {
+        let _ = self.app.emit(events::LOG_DATA, payload);
+    }
+
+    fn log_exit(&self, payload: LogExit) {
+        let _ = self.app.emit(events::LOG_EXIT, payload);
     }
 }

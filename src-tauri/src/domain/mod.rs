@@ -5,7 +5,9 @@
 
 pub mod creds;
 pub mod localfs;
+pub mod logtail;
 pub mod ports;
 pub mod sessions;
 pub mod ssh;
+pub mod ssh_config;
 pub mod sysmon;

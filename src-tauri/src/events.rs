@@ -17,6 +17,12 @@ pub const PTY_EXIT: &str = "pty:exit";
 /// SFTP 传输进度与状态变化。
 pub const SFTP_PROGRESS: &str = "sftp:progress";
 
+/// 服务器日志增量（tail -F / journalctl -f 推上来的那一块）。
+pub const LOG_DATA: &str = "log:data";
+
+/// 服务器日志跟读结束（远端 EOF、通道断开或用户停止）。
+pub const LOG_EXIT: &str = "log:exit";
+
 #[derive(Clone, Serialize)]
 pub struct PtyData {
     pub id: String,
@@ -56,4 +62,22 @@ pub trait EventSink: Send + Sync + 'static {
     fn pty_data(&self, payload: PtyData);
     fn pty_exit(&self, payload: PtyExit);
     fn transfer(&self, payload: TransferProgress);
+    fn log_data(&self, payload: LogData);
+    fn log_exit(&self, payload: LogExit);
+}
+
+/// 一段日志文本。远端一次可能推半行，前端按行拼。
+#[derive(Clone, Serialize)]
+pub struct LogData {
+    pub id: String,
+    pub target: String,
+    pub text: String,
+}
+
+/// 日志跟读结束。`reason` 直接给用户看，别写成英文错误码。
+#[derive(Clone, Serialize)]
+pub struct LogExit {
+    pub id: String,
+    pub target: String,
+    pub reason: String,
 }
