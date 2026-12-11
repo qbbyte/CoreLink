@@ -19,7 +19,7 @@ pub async fn forward_start(
 /// 停止指定转发，监听端口随之释放。
 #[tauri::command]
 pub async fn forward_stop(state: State<'_, SshState>, forward_id: String) -> AppResult<()> {
-    forward::stop(state.inner(), &forward_id)
+    forward::stop(state.inner(), &forward_id).await
 }
 
 /// 列出某个会话仍在运行的转发。

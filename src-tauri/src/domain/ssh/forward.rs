@@ -14,7 +14,7 @@ use russh::client::Handle;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, RwLock};
 
 use super::{ClientHandler, SshState};
 use crate::config::FORWARD_BIND_HOST;
@@ -27,12 +27,14 @@ const SOCKS5_CMD_UNSUPPORTED: u8 = 0x07;
 const SOCKS5_ATYP_UNSUPPORTED: u8 = 0x08;
 const SOCKS5_NO_ACCEPTABLE: u8 = 0xFF;
 
-/// 转发类型：本地固定目标 / 动态（按 SOCKS5 请求逐条决定目标）。
+/// 转发类型：本地固定目标 / 动态（按 SOCKS5 请求逐条决定目标）/ 远程（`-R`）。
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ForwardKind {
     Local,
     Dynamic,
+    /// 由服务端监听，连进来的流量回灌到本机
+    Remote,
 }
 
 impl ForwardKind {
@@ -40,7 +42,13 @@ impl ForwardKind {
         match self {
             Self::Local => "本地转发",
             Self::Dynamic => "动态转发",
+            Self::Remote => "远程转发",
         }
+    }
+
+    /// `-R` 是唯一"监听在远端"的类型，端口冲突也只能由远端报错。
+    fn is_remote(self) -> bool {
+        matches!(self, Self::Remote)
     }
 }
 
@@ -79,6 +87,10 @@ impl ForwardRule {
                 self.bind_host, self.bind_port, self.dest_host, self.dest_port
             ),
             ForwardKind::Dynamic => format!("{}:{} → SOCKS5", self.bind_host, self.bind_port),
+            ForwardKind::Remote => format!(
+                "远端 {}:{} → 本机 {}:{}",
+                self.bind_host, self.bind_port, self.dest_host, self.dest_port
+            ),
         }
     }
 }
@@ -87,11 +99,34 @@ impl ForwardRule {
 pub(crate) struct ForwardEntry {
     pub(crate) rule: ForwardRule,
     stop: oneshot::Sender<()>,
+    /// 远程转发要额外记住"让谁别再监听"，其余类型为 `None`
+    remote: Option<RemoteStop>,
+    /// 所属会话；停止远程转发时要靠它把映射从会话的表里摘掉
+    session: String,
+}
+
+/// 取消远程转发的凭据：只在本机没有监听，必须显式通知服务端。
+struct RemoteStop {
+    handle: Arc<RwLock<Handle<ClientHandler>>>,
+    addr: String,
+    port: u16,
 }
 
 impl ForwardEntry {
-    pub(crate) fn stop(self) {
+    /// 断开连接时的收尾：只拆本地监听即可，远端监听会随 SSH 连接一起消失。
+    pub(crate) fn stop_local(self) {
         let _ = self.stop.send(());
+    }
+
+    /// 用户主动停止：本地监听和远端监听都要收掉。
+    async fn stop(self) {
+        let _ = self.stop.send(());
+        if let Some(remote) = self.remote {
+            let handle = remote.handle.write().await;
+            let _ = handle
+                .cancel_tcpip_forward(remote.addr, u32::from(remote.port))
+                .await;
+        }
     }
 }
 
@@ -105,25 +140,31 @@ pub(crate) async fn start(
 
     rule.bind_host = rule.bind_host.trim().to_string();
     if rule.bind_host.is_empty() {
+        // 远端监听默认也只绑回环：绑 0.0.0.0 等于把端口摊到那台机器的所有网卡
         rule.bind_host = default_bind();
     }
-    if rule.bind_port == 0 {
-        return Err("本地端口不能为空".into());
-    }
-    if rule.kind == ForwardKind::Local {
-        rule.dest_host = rule.dest_host.trim().to_string();
+    rule.dest_host = rule.dest_host.trim().to_string();
+    if rule.kind != ForwardKind::Dynamic {
         if rule.dest_host.is_empty() {
-            return Err("目标主机不能为空".into());
+            return Err(if rule.kind.is_remote() {
+                "本机目标地址不能为空"
+            } else {
+                "目标主机不能为空"
+            }
+            .into());
         }
         if rule.dest_port == 0 {
             return Err("目标端口不能为空".into());
         }
     }
-
-    let bind = format!("{}:{}", rule.bind_host, rule.bind_port);
-    let listener = TcpListener::bind(&bind)
-        .await
-        .map_err(|e| bind_error(&bind, &e))?;
+    if rule.bind_port == 0 {
+        return Err(if rule.kind.is_remote() {
+            "远端端口不能为空"
+        } else {
+            "本地端口不能为空"
+        }
+        .into());
+    }
 
     if rule.id.trim().is_empty() {
         rule.id = uuid::Uuid::new_v4().to_string();
@@ -131,6 +172,15 @@ pub(crate) async fn start(
     if state.has_forward(session_id, &rule.id) {
         return Err("该转发已经开启".into());
     }
+
+    if rule.kind.is_remote() {
+        return start_remote(state, session_id, rule, handle).await;
+    }
+
+    let bind = format!("{}:{}", rule.bind_host, rule.bind_port);
+    let listener = TcpListener::bind(&bind)
+        .await
+        .map_err(|e| bind_error(&bind, &e))?;
 
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     let task_rule = rule.clone();
@@ -157,14 +207,76 @@ pub(crate) async fn start(
         ForwardEntry {
             rule: rule.clone(),
             stop: stop_tx,
+            remote: None,
+            session: session_id.to_string(),
         },
     );
     Ok(rule)
 }
 
-/// 停止某条转发：从表里取出并 drop，监听循环收到信号后退出。
-pub(crate) fn stop(state: &SshState, forward_id: &str) -> AppResult<()> {
-    state.stop_forward(forward_id)
+/// `-R`：请服务端监听，本地不 bind，连接由 `ClientHandler` 回调推进来。
+async fn start_remote(
+    state: &SshState,
+    session_id: &str,
+    mut rule: ForwardRule,
+    handle: Arc<RwLock<Handle<ClientHandler>>>,
+) -> AppResult<ForwardRule> {
+    let granted = {
+        let mut h = handle.write().await;
+        h.tcpip_forward(rule.bind_host.clone(), u32::from(rule.bind_port))
+            .await
+            .map_err(|e| {
+                AppError::other(format!(
+                    "远端拒绝监听 {}:{}：{e}（端口可能已被占用，或该账号不允许转发）",
+                    rule.bind_host, rule.bind_port
+                ))
+            })?
+    };
+    // 请求端口为 0 时由服务端分配，用返回值回填
+    if let Ok(assigned) = u16::try_from(granted) {
+        if assigned != 0 {
+            rule.bind_port = assigned;
+        }
+    }
+
+    let targets = state.remotes_of(session_id)?;
+    if let Ok(mut map) = targets.lock() {
+        map.insert(
+            u32::from(rule.bind_port),
+            (rule.dest_host.clone(), rule.dest_port),
+        );
+    }
+
+    // 远程转发没有本地循环，保留 sender 只为和本地转发共用同一个 `ForwardEntry`
+    let (stop_tx, _) = oneshot::channel::<()>();
+    state.add_forward(
+        session_id,
+        ForwardEntry {
+            rule: rule.clone(),
+            stop: stop_tx,
+            remote: Some(RemoteStop {
+                handle,
+                addr: rule.bind_host.clone(),
+                port: rule.bind_port,
+            }),
+            session: session_id.to_string(),
+        },
+    );
+    Ok(rule)
+}
+
+/// 停止某条转发：本地监听靠信号退出，远程监听要显式通知服务端。
+pub(crate) async fn stop(state: &SshState, forward_id: &str) -> AppResult<()> {
+    let entry = state.take_forward(forward_id)?;
+    if entry.rule.kind.is_remote() {
+        if let Ok(targets) = state.remotes_of(&entry.session) {
+            if let Ok(mut map) = targets.lock() {
+                map.remove(&u32::from(entry.rule.bind_port));
+            }
+        }
+    }
+    entry.stop().await;
+    Ok(())
 }
 
 /// 列出某个会话仍在运行的转发。
@@ -174,7 +286,7 @@ pub(crate) fn list(state: &SshState, session_id: &str) -> Vec<ForwardRule> {
 
 /// 处理一条进来的本地连接：开通道 → 必要时回 SOCKS5 应答 → 双向搬运。
 async fn serve(
-    handle: Arc<Handle<ClientHandler>>,
+    handle: Arc<RwLock<Handle<ClientHandler>>>,
     mut socket: TcpStream,
     peer: SocketAddr,
     rule: ForwardRule,
@@ -182,16 +294,20 @@ async fn serve(
     let (host, port) = match rule.kind {
         ForwardKind::Local => (rule.dest_host.clone(), rule.dest_port),
         ForwardKind::Dynamic => socks5_request(&mut socket).await?,
+        // 远程转发不进这个循环：流量由 handler 回调直接接管
+        ForwardKind::Remote => return Ok(()),
     };
 
-    let opened = handle
-        .channel_open_direct_tcpip(
+    let opened = {
+        let h = handle.read().await;
+        h.channel_open_direct_tcpip(
             host.clone(),
             u32::from(port),
             peer.ip().to_string(),
             u32::from(peer.port()),
         )
-        .await;
+        .await
+    };
 
     let channel = match opened {
         Ok(channel) => channel,
