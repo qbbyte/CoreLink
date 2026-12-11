@@ -1,0 +1,54 @@
+name: 功能建议
+description: 希望新增或调整的功能
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看一眼 README 的「已知限制与路线图」，已经在计划里的项目可以直接在对应条目下补充场景。
+        本项目刻意保持轻量：默认只做「终端 + SFTP 一体化」这条线，通用 IDE、容器编排、集群管理不在范围内。
+
+  - type: textarea
+    id: scene
+    attributes:
+      label: 使用场景
+      description: 描述你实际在做什么、卡在哪一步。场景比方案更重要。
+      placeholder: 我有十几台机器，每次都要先在 ~/.ssh/config 里找一遍再手动填一遍会话，很费时间。
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的做法
+      description: 你希望它长什么样、放在哪个入口。有同类工具的做法可以直接说明。
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 现在怎么绕过
+      description: 目前用什么办法解决，或者为什么现有功能不够。
+    validations:
+      required: false
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 影响范围
+      options:
+        - 只是使用体验，不影响功能
+        - 缺了它这条流程就走不通
+        - 会让现有行为发生变化
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: pr
+    attributes:
+      label: 参与
+      options:
+        - label: 我愿意提 PR 实现这个功能
+          required: false

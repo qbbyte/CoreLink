@@ -1,0 +1,95 @@
+name: 问题反馈
+description: 崩溃、报错、行为与预期不一致
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        反馈前先确认是**最新版本**：`v0.1.0` 之后的行为可能已经改过。
+        请勿贴出真实服务器地址、账号密码或私钥内容。
+
+  - type: input
+    id: version
+    attributes:
+      label: CoreTerm 版本
+      description: 应用内「设置 → 数据」可见，或填写 Releases 里的版本号 / commit。
+      placeholder: 0.1.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: 安装方式
+      options:
+        - Releases 安装包（.msi / .exe / .dmg / .AppImage / .deb）
+        - 源码构建（npm run tauri:build）
+        - 开发模式（npm run tauri:dev）
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      description: 版本号尽量写全，例如 Windows 11 23H2、macOS 14.3、Ubuntu 24.04。
+      placeholder: Windows 11 23H2
+    validations:
+      required: true
+
+  - type: input
+    id: remote
+    attributes:
+      label: 远端环境
+      description: 发行版与版本，以及登录 shell。与远端有关的 bug 才填。
+      placeholder: CentOS 7.9 / bash 4.2
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动开始，按顺序写清每一步操作。能稳定复现最好。
+      placeholder: |
+        1. 新建会话，填写 host / 端口 / 用户名
+        2. 使用私钥登录
+        3. 打开 SFTP 面板，双击一个 GBK 编码的 .log 文件
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 有报错原文就贴原文，不要只写「报错了」。
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图
+      description: |
+        开发模式下终端窗口会打印 Rust 侧错误，可直接复制。
+        截图可直接粘贴到本框内。
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 已搜索现有 Issue，没有重复
+          required: true
+        - label: 已移除日志中的服务器地址、用户名、密钥等敏感信息
+          required: true

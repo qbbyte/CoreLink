@@ -1,0 +1,122 @@
+name: Release
+
+# 推 v 开头的 tag 时打包三平台产物，并生成一个草稿 Release。
+#   git tag v0.1.0 && git push origin v0.1.0
+# 草稿需要在 GitHub 上手工点「Publish release」后才对外可见。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 版本号出现三处：package.json / tauri.conf.json / Cargo.toml。
+  # 漏改一处打出来的包就会带着旧版本号，所以在跨平台构建前先拦一次。
+  verify:
+    name: 校验版本一致性
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: tag 与各处版本号必须相同
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG=$(node -p "require('./package.json').version")
+          CONF=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO=$(node -e "const fs=require('fs');const s=fs.readFileSync('src-tauri/Cargo.toml','utf8');const m=s.match(/^\[package\][\s\S]*?^version\s*=\s*\"([^\"]+)\"/m);if(!m){process.exit(1)};process.stdout.write(m[1])")
+
+          echo "tag=$TAG package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
+          for v in "$PKG" "$CONF" "$CARGO"; do
+            if [ "$v" != "$TAG" ]; then
+              echo "::error::版本号不一致：tag 是 $TAG，实际是 $v"
+              exit 1
+            fi
+          done
+
+  publish:
+    name: 打包 · ${{ matrix.label }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows
+            platform: windows-latest
+            args: ""
+          # universal 同时产出 Intel 与 Apple Silicon，避免用户下错架构
+          - label: macOS
+            platform: macos-latest
+            args: "--target universal-apple-darwin"
+          # 用 22.04 而不是 latest：webkit2gtk 生成的产物向下兼容旧发行版
+          - label: Linux
+            platform: ubuntu-22.04
+            args: ""
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          # macOS universal 需要两个架构的 std 一起编
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: release-${{ matrix.platform }}
+
+      # Tauri 2 在 Linux 上编译需要 webkit2gtk-4.1；libsecret 是凭据库后端
+      - name: 安装 Linux 构建依赖
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libsecret-1-dev
+
+      - run: npm ci
+
+      # 不签名也能出包，但 macOS 首次打开需要右键「打开」或在终端执行
+      #   xattr -dr com.apple.quarantine /Applications/CoreTerm.app
+      # 要正式分发，在仓库 Secrets 里配好下面几项，tauri-action 会自动签名与公证：
+      #   APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_SIGNING_IDENTITY
+      #   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID
+      # Windows 代码签名同理：WINDOWS_CERTIFICATE / WINDOWS_CERTIFICATE_PASSWORD（目前未配）
+      - name: 构建并上传
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: CoreTerm ${{ github.ref_name }}
+          releaseBody: |
+            安装包见下方 Assets：Windows 取 `.msi` 或 `_x64-setup.exe`，macOS 取 `.dmg`（universal，Intel 与 Apple Silicon 通用），Linux 取 `.AppImage` 或 `.deb`。
+
+            macOS 未签名版本首次打开请右键应用选「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/CoreTerm.app`。
+
+            完整变更见 [CHANGELOG.md](https://github.com/qbbyte/CoreTerm/blob/main/CHANGELOG.md)。
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
