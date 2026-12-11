@@ -3,10 +3,17 @@ import { describe, expect, it } from "vitest";
 import { fmtSize, fmtSpeed, fmtTime } from "./format";
 
 describe("fmtSize", () => {
-  it("不足 1KB 时按字节原样输出", () => {
+  it("不足 1KB 时按字节取整输出", () => {
     expect(fmtSize(0)).toBe("0 B");
-    expect(fmtSize(1)).toBe("1 B");
+    expect(fmtSize(1)).toBe("1.0 B");
+    expect(fmtSize(512)).toBe("512 B");
     expect(fmtSize(1023)).toBe("1023 B");
+  });
+
+  it("速率的浮点噪声被收敛掉", () => {
+    expect(fmtSize(975.6815360470276)).toBe("976 B");
+    expect(fmtSize(0.4)).toBe("0.4 B");
+    expect(fmtSize(Number.NaN)).toBe("0 B");
   });
 
   it("逐级进位，KB/MB 保留一位、GB 保留两位", () => {
