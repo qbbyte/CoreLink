@@ -11,6 +11,7 @@ import {
   insertToTerminal,
   listDir,
   makeDir,
+  openInEditor,
   openPreview,
   pickAndDownload,
   pickAndUpload,
@@ -31,7 +32,14 @@ export type EditingState = {
 
 export type ContextMenuState = { x: number; y: number; entry: RemoteEntry };
 
-export type ContextAction = "view" | "insert" | "copy" | "download" | "rename" | "delete";
+export type ContextAction =
+  | "view"
+  | "edit"
+  | "insert"
+  | "copy"
+  | "download"
+  | "rename"
+  | "delete";
 
 export function useFileActions() {
   const selectedEntry = computed<RemoteEntry | null>(() => {
@@ -132,7 +140,7 @@ export function useFileActions() {
     ev.preventDefault();
     selectRow(e);
     const w = 196;
-    const h = 6 * 28 + 14;
+    const h = 7 * 28 + 14;
     ctx.value = {
       x: Math.min(ev.clientX, window.innerWidth - w - 8),
       y: Math.min(ev.clientY, window.innerHeight - h - 8),
@@ -151,6 +159,8 @@ export function useFileActions() {
     const e = it.entry;
     if (a === "view") {
       await doView(e);
+    } else if (a === "edit") {
+      await openInEditor(e);
     } else if (a === "insert") {
       insertToTerminal(quotePath(e.path) + " ");
     } else if (a === "copy") {

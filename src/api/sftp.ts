@@ -50,3 +50,11 @@ export const sftpDownload = (
 
 export const transferCancel = (tid: string) =>
   invoke<void>("transfer_cancel", { tid });
+
+/** 用本机编辑器打开远端文件：先落到临时目录，返回本地绝对路径。 */
+export const sftpFetchForEdit = (id: string, path: string) =>
+  invoke<string>("sftp_fetch_for_edit", { id, path });
+
+/** 外部编辑器里的改动回传远端（临时文件 + 原子替换）。 */
+export const sftpPushFromEdit = (id: string, path: string, localPath: string) =>
+  invoke<void>("sftp_push_from_edit", { id, path, localPath });

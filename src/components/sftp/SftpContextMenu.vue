@@ -4,7 +4,7 @@
  * 坐标为视口坐标（已在父组件夹好边界），Teleport 到 body 以免被面板裁切。
  */
 
-import { Copy, Download, Eye, PencilLine, SquareTerminal, Trash2 } from "lucide-vue-next";
+import { Copy, Download, ExternalLink, Eye, PencilLine, SquareTerminal, Trash2 } from "lucide-vue-next";
 import type { ContextAction, ContextMenuState } from "./useFileActions";
 
 const props = defineProps<{
@@ -31,6 +31,19 @@ const emit = defineEmits<{
         >
           <Eye :size="12" :stroke-width="1.5" />
           <span>查看内容</span>
+        </button>
+        <button
+          class="ctx-i"
+          :disabled="!props.ready || props.menu.entry.dir"
+          :title="
+            props.menu.entry.dir
+              ? '目录不能编辑'
+              : '下载到临时目录用本机编辑器打开，保存后自动回传'
+          "
+          @click="emit('action', 'edit')"
+        >
+          <ExternalLink :size="12" :stroke-width="1.5" />
+          <span>用本机编辑器打开</span>
         </button>
         <button
           class="ctx-i"

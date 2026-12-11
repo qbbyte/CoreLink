@@ -75,6 +75,27 @@ pub async fn sftp_check_conflict(
     sftp::check_conflict(state.inner(), &id, local_paths, remote_dir).await
 }
 
+/// 用本机编辑器打开远端文件：先下载到临时目录，返回本地路径。
+#[tauri::command]
+pub async fn sftp_fetch_for_edit(
+    state: State<'_, SshState>,
+    id: String,
+    path: String,
+) -> AppResult<String> {
+    sftp::fetch_for_edit(state.inner(), &id, path).await
+}
+
+/// 把本地改动回传远端（临时文件 + 原子替换）。
+#[tauri::command]
+pub async fn sftp_push_from_edit(
+    state: State<'_, SshState>,
+    id: String,
+    path: String,
+    local_path: String,
+) -> AppResult<()> {
+    sftp::push_from_edit(state.inner(), &id, path, local_path).await
+}
+
 /// 上传本地文件到远端目录，返回本批任务 id。
 #[tauri::command]
 pub async fn sftp_upload(

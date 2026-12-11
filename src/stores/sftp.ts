@@ -6,11 +6,16 @@
  */
 
 import { open } from "@tauri-apps/plugin-dialog";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { homeDir } from "@tauri-apps/api/path";
+import { localListDir, localStat } from "../api/local";
 import {
   sftpCheckConflict,
   sftpDownload,
+  sftpFetchForEdit,
   sftpList,
   sftpMkdir,
+  sftpPushFromEdit,
   sftpReadText,
   sftpRemove,
   sftpRename,
@@ -23,6 +28,7 @@ import { errText } from "../utils/error";
 import { store } from "./state";
 
 export function resetSftp(status: "idle" | "error" = "idle", error = "") {
+  stopEditWatch();
   store.sftp.status = status;
   store.sftp.error = error;
   store.sftp.remotePath = "";
@@ -197,8 +203,57 @@ export async function pickAndUploadDir() {
   await uploadPaths([String(picked)]);
 }
 
-/** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */
-export async function uploadPaths(paths: string[]) {
+/**
+ * 双栏模式：左侧是本机目录。
+ *
+ * 故意不做「跟随系统主题/记忆上次路径」这类花活——第一次打开落在用户主目录，
+ * 之后只跟这棵目录树走。路径拼接同时兼容 `\` 与 `/`，Windows 上不会拼出
+ * `C:\Users\a/b` 这种混合路径。
+ */
+export async function openLocalDir(path: string) {
+  if (!path) return;
+  store.sftp.localLoading = true;
+  store.sftp.localError = "";
+  try {
+    store.sftp.localEntries = await localListDir(path);
+    store.sftp.localPath = path;
+  } catch (e) {
+    store.sftp.localError = errText(e, "读取本地目录失败");
+  } finally {
+    store.sftp.localLoading = false;
+  }
+}
+
+/** 本地目录的上一级：到根就原地不动，不抛错 */
+export function localParentDir(): string {
+  const p = store.sftp.localPath;
+  if (!p) return p;
+  const sep = p.includes("\\") ? "\\" : "/";
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  // Windows 的 "C:\" 只有一段，不能再往上
+  if (parts.length <= 1) return p;
+  parts.pop();
+  const head = parts.join(sep);
+  return p.startsWith("\\") || p.startsWith("/") ? `${sep}${head}` : `${head}${sep}`;
+}
+
+/** 打开/关闭双栏，首次打开时把本机目录落到用户主目录 */
+export async function toggleDual() {
+  store.sftp.dual = !store.sftp.dual;
+  if (store.sftp.dual && !store.sftp.localPath) {
+    const home = await homeDir().catch(() => "");
+    if (home) await openLocalDir(home);
+  }
+}
+
+/** 双栏里把选中的本机文件/文件夹传到当前远端目录 —— 复用拖拽那条链路 */
+export async function uploadLocalPaths(paths: string[]) {
+  if (!paths.length) return;
+  if (paths.length === 1 && !paths[0]) return;
+  await uploadPaths(paths);
+}
+
+/** 上传一批本地绝对路径（选择器与拖拽共用）：先探同名，再决定是否弹冲突确认 */export async function uploadPaths(paths: string[]) {
   const id = store.conn.sessionId;
   if (!id || !paths.length) return;
 
@@ -249,4 +304,84 @@ export async function pickAndDownloadPaths(paths: string[]) {
   const dir = await open({ directory: true, title: "选择下载到的本地目录" });
   if (!dir) return;
   await sftpDownload(id, paths, String(dir));
+}
+
+/** 双栏里把远端选中项直接下到本机当前目录，不再弹目录选择 */
+export async function downloadToLocalDir(paths: string[], dir: string) {
+  const id = store.conn.sessionId;
+  if (!id || !paths.length || !dir) return;
+  await sftpDownload(id, paths, dir);
+}
+
+// ---------------------------------------------------------------- 外部编辑器
+
+let editTimer: number | null = null;
+
+/** 停掉轮询并清空编辑态（断开连接、用户点「结束」都走这里） */
+export function stopEditWatch() {
+  if (editTimer !== null) {
+    window.clearInterval(editTimer);
+    editTimer = null;
+  }
+  store.sftp.editing = null;
+}
+
+function startEditWatch() {
+  if (editTimer !== null) window.clearInterval(editTimer);
+  editTimer = window.setInterval(() => {
+    void checkEdited();
+  }, 1500);
+}
+
+/**
+ * 轮询本地文件的 mtime：变了说明用户在编辑器里存过盘，立刻回传。
+ *
+ * 不用文件监听是因为各平台 watcher 行为不一致（有的在保存时才触发、有的写临时文件再改名），
+ * 1.5 秒一次 stat 的成本可以忽略，行为却是确定的。
+ */
+async function checkEdited() {
+  const cur = store.sftp.editing;
+  if (!cur) {
+    stopEditWatch();
+    return;
+  }
+  if (cur.state === "saving" || cur.sessionId !== store.conn.sessionId) return;
+  try {
+    const [info] = await localStat([cur.localPath]);
+    const mtime = info?.mtime ?? 0;
+    if (!mtime || mtime === cur.mtime) return;
+    cur.state = "saving";
+    await sftpPushFromEdit(cur.sessionId, cur.remotePath, cur.localPath);
+    cur.mtime = mtime;
+    cur.state = "saved";
+    cur.savedAt = Date.now();
+    // 文件正好在当前目录里，顺手刷新一下大小与时间
+    const dir = store.sftp.remotePath.replace(/\/+$/, "");
+    if (dir && cur.remotePath.startsWith(`${dir}/`)) refreshDir();
+  } catch (err) {
+    cur.state = "error";
+    store.sftp.error = errText(err, "回传失败");
+  }
+}
+
+/** 用系统默认程序打开远端文件；之后的保存会自动回传 */
+export async function openInEditor(e: RemoteEntry) {
+  const id = store.conn.sessionId;
+  if (!id || e.dir) return;
+  try {
+    const localPath = await sftpFetchForEdit(id, e.path);
+    await openPath(localPath);
+    const [info] = await localStat([localPath]);
+    store.sftp.editing = {
+      sessionId: id,
+      remotePath: e.path,
+      localPath,
+      mtime: info?.mtime ?? 0,
+      state: "idle",
+      savedAt: 0,
+    };
+    startEditWatch();
+  } catch (err) {
+    store.sftp.error = errText(err, "用编辑器打开失败");
+  }
 }

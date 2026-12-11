@@ -11,8 +11,18 @@
  */
 
 import { computed, ref } from "vue";
-import { refreshDir, resolveUpload, store } from "../store";
-import ForwardDialog from "./sftp/ForwardDialog.vue";
+import { ExternalLink } from "lucide-vue-next";
+import { ArrowDownToLine, ArrowUpFromLine, CloudUpload } from "lucide-vue-next";
+import {
+  downloadToLocalDir,
+  refreshDir,
+  resolveUpload,
+  stopEditWatch,
+  store,
+  toggleDual,
+  uploadLocalPaths,
+} from "../store";
+import LocalFileList from "./sftp/LocalFileList.vue";
 import SftpConflictDialog from "./sftp/SftpConflictDialog.vue";
 import SftpContextMenu from "./sftp/SftpContextMenu.vue";
 import SftpDropConfirm from "./sftp/SftpDropConfirm.vue";
@@ -29,6 +39,27 @@ import { useFileActions, type EditingState } from "./sftp/useFileActions";
 const rootRef = ref<HTMLElement>();
 const connected = computed(() => store.conn.status === "online");
 const ready = computed(() => store.sftp.status === "ready");
+
+/** 转发已经是工具面板的一页，这里只负责把面板切过去，不再另开模态 */
+function openForwardTab() {
+  store.ui.toolTab = "forward";
+  store.ui.toolOpen = true;
+}
+
+/** 中间列：本机 → 远端（复用上传那条链路，同名冲突照旧弹确认） */
+async function dualUpload() {
+  const paths = [...store.sftp.localSelected];
+  if (!paths.length) return;
+  await uploadLocalPaths(paths);
+  store.sftp.localSelected = [];
+}
+
+/** 中间列：远端 → 本机当前目录（不再弹目录选择，目标就是左列所在目录） */
+async function dualDownload() {
+  const paths = [...store.sftp.selected];
+  if (!paths.length || !store.sftp.localPath) return;
+  await downloadToLocalDir(paths, store.sftp.localPath);
+}
 
 const { dropHot, pendingDrop, confirmDrop, cancelDrop } = useDragUpload(rootRef);
 
@@ -54,14 +85,50 @@ const {
 const editingValue = computed<EditingState>(
   () => editing.value ?? { mode: "mkdir", value: "" }
 );
+
+/** 外部编辑器状态条：文件名 + 当前同步状态 */
+const editName = computed(() => {
+  const p = store.sftp.editing?.remotePath ?? "";
+  return p.split("/").filter(Boolean).pop() ?? p;
+});
+const editState = computed(() => {
+  const s = store.sftp.editing;
+  if (!s) return "";
+  if (s.state === "saving") return "回传中…";
+  if (s.state === "error") return "回传失败";
+  if (s.state === "saved") return "已回传";
+  return "编辑中";
+});
 </script>
 
 <template>
-  <aside ref="rootRef" class="panel sftp">
+  <aside ref="rootRef" class="panel sftp" :class="{ 'is-dual': store.sftp.dual }">
+    <LocalFileList v-if="store.sftp.dual" class="local-side" />
+    <!-- 双栏中间一列：把「选中 → 传到对面」做成两个明确的方向按钮 -->
+    <div v-if="store.sftp.dual" class="dual-mid">
+      <button
+        class="dual-btn"
+        title="把选中的本机文件上传到当前远端目录"
+        :disabled="!store.sftp.localSelected.length || !ready"
+        @click="dualUpload"
+      >
+        <ArrowUpFromLine :size="13" :stroke-width="1.5" />
+      </button>
+      <button
+        class="dual-btn"
+        title="把选中的远端文件下载到本机当前目录"
+        :disabled="!selectedEntry || !store.sftp.localPath"
+        @click="dualDownload"
+      >
+        <ArrowDownToLine :size="13" :stroke-width="1.5" />
+      </button>
+    </div>
+    <div class="remote-side">
     <SftpToolbar
       :ready="ready"
       :connected="connected"
       :has-selection="!!selectedEntry"
+      :dual="store.sftp.dual"
       @upload="doUpload"
       @upload-dir="doUploadDir"
       @download="doDownload"
@@ -69,11 +136,21 @@ const editingValue = computed<EditingState>(
       @rename="startRename"
       @remove="doDelete"
       @refresh="refreshDir"
-      @tunnel="store.forwardOpen = true"
+      @tunnel="openForwardTab"
+      @dual="toggleDual"
     />
 
     <template v-if="ready">
       <SftpPathBar />
+
+      <!-- 用本机编辑器打开中的文件：保存即回传，这里给个看得见的状态 -->
+      <div v-if="store.sftp.editing" class="sftp-edit-chip">
+        <ExternalLink :size="11" :stroke-width="1.5" />
+        <span class="ellipsis">{{ editName }}</span>
+        <span class="dim">{{ editState }}</span>
+        <span class="grow"></span>
+        <button class="link" title="停止跟踪这个文件" @click="stopEditWatch">结束</button>
+      </div>
 
       <SftpEditRow
         v-if="editing"
@@ -86,6 +163,12 @@ const editingValue = computed<EditingState>(
 
       <SftpFileList @contextmenu="openCtx" />
 
+      <!-- 整块面板都能接收拖拽，这里只是把"可以拖"这件事说出来 -->
+      <div class="sftp-dropzone">
+        <CloudUpload :size="14" :stroke-width="1.5" />
+        拖动文件到此处上传
+      </div>
+
       <div class="sftp-foot">
         <span class="dim">{{ store.sftp.entries.length }} 项</span>
       </div>
@@ -97,6 +180,7 @@ const editingValue = computed<EditingState>(
       :connected="connected"
       :error="store.sftp.error"
     />
+    </div>
 
     <SftpContextMenu
       v-if="ctx"
@@ -127,8 +211,5 @@ const editingValue = computed<EditingState>(
 
     <!-- 文本预览：双击文件或右键「查看内容」打开，只读 -->
     <SftpPreviewDialog v-if="store.sftp.preview || store.sftp.previewLoading" />
-
-    <!-- 端口转发：本地 -L 与动态 -D，规则跑在 Rust 侧 -->
-    <ForwardDialog v-if="store.forwardOpen" />
   </aside>
 </template>

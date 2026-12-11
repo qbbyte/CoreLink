@@ -8,6 +8,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { transferCancel } from "../api/sftp";
 import type { TransferProgressEvent, TransferTask } from "../types";
+import { pushLog } from "./eventlog";
 import { refreshDir } from "./sftp";
 import { store } from "./state";
 
@@ -58,7 +59,12 @@ export async function initTransferEvents() {
 
       if (p.status !== "running") {
         speedTrack.delete(p.tid);
-        if (p.status === "done") refreshDir();
+        if (p.status === "done") {
+          refreshDir();
+          pushLog("info", "传输", `完成 ${task.name}`);
+        } else if (p.status === "failed") {
+          pushLog("error", "传输", `失败 ${task.name}${task.error ? ` · ${task.error}` : ""}`);
+        }
       }
     });
   } catch {

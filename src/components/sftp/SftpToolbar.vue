@@ -8,6 +8,7 @@ import {
   ArrowDownToLine,
   ArrowRightLeft,
   ArrowUpToLine,
+  Columns2,
   FolderPlus,
   FolderUp,
   PencilLine,
@@ -19,6 +20,8 @@ defineProps<{
   ready: boolean;
   connected: boolean;
   hasSelection: boolean;
+  /** 双栏模式是否开启（左侧多一列本机目录） */
+  dual?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -30,6 +33,7 @@ const emit = defineEmits<{
   remove: [];
   refresh: [];
   tunnel: [];
+  dual: [];
 }>();
 </script>
 
@@ -38,6 +42,15 @@ const emit = defineEmits<{
     <span class="panel-title">SFTP</span>
     <span class="dot" :class="ready ? 'dot-online' : 'dot-offline'"></span>
     <span class="grow"></span>
+    <!-- 只在面板拖宽到能放下两列时出现，窄面板点了也没意义 -->
+    <button
+      class="icon-btn dual-btn"
+      :class="{ 'dual-on': dual }"
+      title="本机 / 远程 双栏"
+      @click="emit('dual')"
+    >
+      <Columns2 :size="13" :stroke-width="1.5" />
+    </button>
     <button class="icon-btn" title="上传文件" :disabled="!ready" @click="emit('upload')">
       <ArrowUpToLine :size="13" :stroke-width="1.5" />
     </button>
@@ -81,5 +94,19 @@ const emit = defineEmits<{
   height: 12px;
   margin: 0 2px;
   background: var(--c-border-subtle);
+}
+
+/* 双栏按钮只在容器够宽时出现：容器是 SftpPane 的 .sftp */
+.dual-btn {
+  display: none;
+}
+@container (min-width: 560px) {
+  .dual-btn {
+    display: flex;
+  }
+}
+.dual-on {
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
 }
 </style>

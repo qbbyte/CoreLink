@@ -5,7 +5,6 @@
  */
 
 import { computed } from "vue";
-import { ArrowDownToLine } from "lucide-vue-next";
 import { fmtSize } from "../../store";
 import type { PendingDrop } from "./useDragUpload";
 

@@ -2,6 +2,7 @@
 //! 只是在这条连接上再开一个 subsystem 通道。
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use encoding_rs::Encoding;
 use russh::client::Handle;
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::OpenFlags;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
@@ -257,6 +259,80 @@ pub(crate) async fn remove(
     }
 }
 
+// ---------------------------------------------------------------- 外部编辑器
+
+/// 编辑器场景的大小上限：都是些配置文件，真超过这个尺寸就该走下载而不是编辑。
+const EDIT_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+fn edit_root() -> PathBuf {
+    std::env::temp_dir().join("coreterm-edit")
+}
+
+/// 把远端文件落到本地临时目录，返回本地绝对路径，交给系统默认程序打开。
+///
+/// 每个文件一个独立子目录：同时编辑两个同名的 `nginx.conf` 不会互相覆盖。
+pub(crate) async fn fetch_for_edit(
+    state: &SshState,
+    id: &str,
+    remote_path: String,
+) -> AppResult<String> {
+    let sftp = session_of(state, id)?;
+    let meta = sftp
+        .metadata(remote_path.clone())
+        .await
+        .map_err(|e| format!("读取 {remote_path} 信息失败：{e}"))?;
+    let size = meta.size.unwrap_or(0);
+    if size > EDIT_MAX_BYTES {
+        return Err(format!(
+            "文件 {size} 字节，超过编辑器上限 {} MB，请直接下载",
+            EDIT_MAX_BYTES / 1024 / 1024
+        )
+        .into());
+    }
+
+    let mut file = sftp
+        .open(remote_path.clone())
+        .await
+        .map_err(|e| format!("打开 {remote_path} 失败：{e}"))?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)
+        .await
+        .map_err(|e| format!("读取 {remote_path} 失败：{e}"))?;
+
+    let dir = edit_root().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
+    let local = dir.join(base_name(&remote_path));
+    std::fs::write(&local, &buf).map_err(|e| format!("写入临时文件失败：{e}"))?;
+    Ok(local.display().to_string())
+}
+
+/// 本地改完回传：与普通上传一样走临时文件 + 原子替换，写到一半断线不会毁掉远端文件。
+pub(crate) async fn push_from_edit(
+    state: &SshState,
+    id: &str,
+    remote_path: String,
+    local_path: String,
+) -> AppResult<()> {
+    let bytes = std::fs::read(&local_path).map_err(|e| format!("读取 {local_path} 失败：{e}"))?;
+    if bytes.len() as u64 > EDIT_MAX_BYTES {
+        return Err("文件过大，请改走上传".into());
+    }
+
+    let sftp = session_of(state, id)?;
+    let part = remote_part(&remote_path);
+    let mut dst = sftp
+        .create(part.as_str())
+        .await
+        .map_err(|e| format!("创建远端临时文件失败：{e}"))?;
+    dst.write_all(&bytes)
+        .await
+        .map_err(|e| format!("写入远端失败：{e}"))?;
+    dst.shutdown()
+        .await
+        .map_err(|e| format!("关闭远端文件失败：{e}"))?;
+    commit_remote(&sftp, &part, &remote_path).await
+}
+
 // ---------------------------------------------------------------- 预览
 
 /// 粗略判定二进制：含 NUL，或控制字符占比过高。
@@ -415,6 +491,8 @@ struct TreeItem {
     rel: String,
     /// 源路径：上传是本地绝对路径，下载是远端绝对路径
     src: String,
+    /// 文件大小；断点续传时用来判断残留的临时文件还能不能接
+    size: u64,
 }
 
 #[derive(Default)]
@@ -458,10 +536,12 @@ fn walk_local(root: &Path) -> AppResult<Tree> {
                 tree.dirs.push(child.clone());
                 stack.push((ent.path(), child));
             } else if ft.is_file() {
-                tree.total += ent.metadata().map_or(0, |m| m.len());
+                let size = ent.metadata().map_or(0, |m| m.len());
+                tree.total += size;
                 tree.files.push(TreeItem {
                     rel: child,
                     src: ent.path().display().to_string(),
+                    size,
                 });
                 if tree.files.len() > MAX_TREE_FILES {
                     return Err(tree_limit());
@@ -499,10 +579,12 @@ async fn walk_remote(sftp: &SftpSession, root: &str) -> AppResult<Tree> {
                 tree.dirs.push(child.clone());
                 stack.push((child_abs, child));
             } else {
-                tree.total += meta.size.unwrap_or(0);
+                let size = meta.size.unwrap_or(0);
+                tree.total += size;
                 tree.files.push(TreeItem {
                     rel: child,
                     src: child_abs,
+                    size,
                 });
                 if tree.files.len() > MAX_TREE_FILES {
                     return Err(tree_limit());
@@ -526,6 +608,78 @@ async fn ensure_dir(sftp: &SftpSession, path: &str) -> AppResult<()> {
 }
 
 // ---------------------------------------------------------------- 传输
+
+/// 未完成传输的临时文件后缀。
+///
+/// 上传写在远端目标文件同目录、下载写在本地同目录 —— 只有同卷一才能用
+/// `rename` 原子替换，跨卷会退化成"复制 + 删除"，中途失败仍然只有半份文件。
+const PART_SUFFIX: &str = ".coreterm-part";
+
+fn remote_part(path: &str) -> String {
+    format!("{path}{PART_SUFFIX}")
+}
+
+fn local_part(path: &Path) -> PathBuf {
+    let mut name = path.file_name().map(OsStr::to_os_string).unwrap_or_default();
+    name.push(PART_SUFFIX);
+    path.with_file_name(name)
+}
+
+/// 上传的续传起点：临时文件存在且不超过总大小，就从它末尾接着写。
+/// 超过总大小说明本地文件变小过（或换了文件），残留没有意义，删掉重来。
+async fn remote_resume_offset(sftp: &SftpSession, part: &str, total: u64) -> u64 {
+    let Ok(meta) = sftp.metadata(part).await else {
+        return 0;
+    };
+    let size = meta.size.unwrap_or(0);
+    if size > total {
+        let _ = sftp.remove_file(part).await;
+        return 0;
+    }
+    size
+}
+
+/// 下载的续传起点，规则与上传对称。
+fn local_resume_offset(part: &Path, total: u64) -> u64 {
+    let Ok(meta) = std::fs::metadata(part) else {
+        return 0;
+    };
+    if meta.len() > total {
+        std::fs::remove_file(part).ok();
+        return 0;
+    }
+    meta.len()
+}
+
+/// 临时文件替换目标。
+///
+/// 优先 `posix-rename@openssh.com`：一条请求里原子覆盖。服务端不支持时
+/// （返回 `Ok(false)`）退回"先删后改名"—— 有极短的窗口期，但比直接往目标
+/// 文件里截断写入安全得多：失败时目标文件仍是上一版完整内容。
+async fn commit_remote(sftp: &SftpSession, part: &str, target: &str) -> AppResult<()> {
+    match sftp.posix_rename(part, target).await {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(e) => return Err(format!("替换远端文件失败：{e}").into()),
+    }
+    if sftp.try_exists(target).await.unwrap_or(false) {
+        sftp.remove_file(target)
+            .await
+            .map_err(|e| format!("删除旧的远端文件失败：{e}"))?;
+    }
+    sftp.rename(part, target)
+        .await
+        .map_err(|e| format!("重命名临时文件失败：{e}"))?;
+    Ok(())
+}
+
+/// 本地收尾：先删同名目标再改名，避免 Windows 上 `rename` 遇到已存在文件。
+fn commit_local(part: &Path, target: &Path) -> AppResult<()> {
+    if target.exists() {
+        std::fs::remove_file(target).map_err(|e| format!("替换本地文件失败：{e}"))?;
+    }
+    std::fs::rename(part, target).map_err(|e| format!("重命名临时文件失败：{e}").into())
+}
 
 fn register(tid: &str) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
@@ -689,20 +843,44 @@ async fn upload_one(
 ) {
     let total = tokio::fs::metadata(path).await.map_or(0, |m| m.len());
     let remote = join_remote(remote_dir, name);
+    let part = remote_part(&remote);
     let mut prog = progress_of(tid, name, "up", remote.clone(), total, 1);
     sink.transfer(prog.clone());
 
     let result: AppResult<()> = async {
+        // 上一轮中断时留下的临时文件决定从哪继续；用户看到的是"接着传"而不是从 0
+        let offset = remote_resume_offset(sftp, &part, total).await;
+        if offset > 0 {
+            prog.transferred = offset;
+            sink.transfer(prog.clone());
+        }
+
         let mut src = tokio::fs::File::open(path)
             .await
             .map_err(|e| format!("打开本地文件失败：{e}"))?;
-        let mut dst = sftp
-            .create(remote.as_str())
-            .await
-            .map_err(|e| format!("创建远端文件失败：{e}"))?;
+        if offset > 0 {
+            src.seek(SeekFrom::Start(offset))
+                .await
+                .map_err(|e| format!("定位本地文件失败：{e}"))?;
+        }
+        // 续传要用 CREATE|WRITE 打开（不截断），从头开始才用 create
+        let mut dst = if offset > 0 {
+            sftp.open_with_flags(part.as_str(), OpenFlags::WRITE | OpenFlags::CREATE)
+                .await
+                .map_err(|e| format!("打开远端临时文件失败：{e}"))?
+        } else {
+            sftp.create(part.as_str())
+                .await
+                .map_err(|e| format!("创建远端临时文件失败：{e}"))?
+        };
+        if offset > 0 {
+            dst.seek(SeekFrom::Start(offset))
+                .await
+                .map_err(|e| format!("定位远端临时文件失败：{e}"))?;
+        }
 
         let mut buf = vec![0u8; TRANSFER_CHUNK];
-        let mut done: u64 = 0;
+        let mut done: u64 = offset;
         let mut last = Instant::now();
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -728,6 +906,7 @@ async fn upload_one(
         dst.shutdown()
             .await
             .map_err(|e| format!("关闭远端文件失败：{e}"))?;
+        commit_remote(sftp, &part, &remote).await?;
         Ok(())
     }
     .await;
@@ -772,13 +951,36 @@ async fn upload_tree(
                 return Err("已取消".into());
             }
             let dst_path = join_remote(&remote, &f.rel);
+            let part = remote_part(&dst_path);
+            let offset = remote_resume_offset(sftp, &part, f.size).await;
+            if offset > 0 {
+                done += offset;
+                prog.transferred = done;
+                sink.transfer(prog.clone());
+            }
+
             let mut src = tokio::fs::File::open(&f.src)
                 .await
                 .map_err(|e| format!("打开 {} 失败：{e}", f.rel))?;
-            let mut dst = sftp
-                .create(dst_path.as_str())
-                .await
-                .map_err(|e| format!("创建远端 {} 失败：{e}", f.rel))?;
+            if offset > 0 {
+                src.seek(SeekFrom::Start(offset))
+                    .await
+                    .map_err(|e| format!("定位 {} 失败：{e}", f.rel))?;
+            }
+            let mut dst = if offset > 0 {
+                sftp.open_with_flags(part.as_str(), OpenFlags::WRITE | OpenFlags::CREATE)
+                    .await
+                    .map_err(|e| format!("打开远端临时 {} 失败：{e}", f.rel))?
+            } else {
+                sftp.create(part.as_str())
+                    .await
+                    .map_err(|e| format!("创建远端 {} 失败：{e}", f.rel))?
+            };
+            if offset > 0 {
+                dst.seek(SeekFrom::Start(offset))
+                    .await
+                    .map_err(|e| format!("定位远端临时 {} 失败：{e}", f.rel))?;
+            }
 
             loop {
                 if cancel.load(Ordering::Relaxed) {
@@ -805,6 +1007,8 @@ async fn upload_tree(
             dst.shutdown()
                 .await
                 .map_err(|e| format!("关闭远端 {} 失败：{e}", f.rel))?;
+            // 单个文件收尾就替换，整目录中途失败时已传完的文件也是完整的
+            commit_remote(sftp, &part, &dst_path).await?;
         }
         Ok(())
     }
@@ -883,16 +1087,36 @@ async fn download_one(
     sink.transfer(prog.clone());
 
     let result: AppResult<()> = async {
+        let part = local_part(target);
+        let offset = local_resume_offset(&part, size);
+        if offset > 0 {
+            prog.transferred = offset;
+            sink.transfer(prog.clone());
+        }
+
         let mut src = sftp
             .open(remote)
             .await
             .map_err(|e| format!("打开远端文件失败：{e}"))?;
-        let mut out = tokio::fs::File::create(target)
-            .await
-            .map_err(|e| format!("创建本地文件失败：{e}"))?;
+        if offset > 0 {
+            src.seek(SeekFrom::Start(offset))
+                .await
+                .map_err(|e| format!("定位远端文件失败：{e}"))?;
+        }
+        let mut out = if offset > 0 {
+            tokio::fs::OpenOptions::new()
+                .append(true)
+                .open(&part)
+                .await
+                .map_err(|e| format!("打开本地临时文件失败：{e}"))?
+        } else {
+            tokio::fs::File::create(&part)
+                .await
+                .map_err(|e| format!("创建本地临时文件失败：{e}"))?
+        };
 
         let mut buf = vec![0u8; TRANSFER_CHUNK];
-        let mut done: u64 = 0;
+        let mut done: u64 = offset;
         let mut last = Instant::now();
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -916,6 +1140,7 @@ async fn download_one(
             }
         }
         out.flush().await.ok();
+        commit_local(&part, target)?;
         Ok(())
     }
     .await;
@@ -976,13 +1201,35 @@ async fn download_tree(
             if cancel.load(Ordering::Relaxed) {
                 return Err("已取消".into());
             }
+            let dest_path = local_join(target, &f.rel);
+            let part = local_part(&dest_path);
+            let offset = local_resume_offset(&part, f.size);
+            if offset > 0 {
+                done += offset;
+                prog.transferred = done;
+                sink.transfer(prog.clone());
+            }
+
             let mut src = sftp
                 .open(f.src.as_str())
                 .await
                 .map_err(|e| format!("打开远端 {} 失败：{e}", f.rel))?;
-            let mut out = tokio::fs::File::create(local_join(target, &f.rel))
-                .await
-                .map_err(|e| format!("创建本地文件 {} 失败：{e}", f.rel))?;
+            if offset > 0 {
+                src.seek(SeekFrom::Start(offset))
+                    .await
+                    .map_err(|e| format!("定位远端 {} 失败：{e}", f.rel))?;
+            }
+            let mut out = if offset > 0 {
+                tokio::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&part)
+                    .await
+                    .map_err(|e| format!("打开本地临时 {} 失败：{e}", f.rel))?
+            } else {
+                tokio::fs::File::create(&part)
+                    .await
+                    .map_err(|e| format!("创建本地临时 {} 失败：{e}", f.rel))?
+            };
 
             loop {
                 if cancel.load(Ordering::Relaxed) {
@@ -1007,6 +1254,7 @@ async fn download_tree(
                 }
             }
             out.flush().await.ok();
+            commit_local(&part, &dest_path)?;
         }
         Ok(())
     }
@@ -1089,5 +1337,38 @@ mod tests {
         assert_eq!(rels, vec!["a.txt", "sub/b.txt", "sub/deep/c.bin"]);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn part_files_sit_next_to_target() {
+        // 同目录才有机会走 rename 原子替换
+        assert_eq!(remote_part("/srv/a/b.zip"), "/srv/a/b.zip.coreterm-part");
+        let target = Path::new("/tmp/a/b.zip");
+        assert_eq!(local_part(target), Path::new("/tmp/a/b.zip.coreterm-part"));
+    }
+
+    #[test]
+    fn resume_offset_reuses_partial_file() {
+        let dir = std::env::temp_dir().join(format!("coreterm-part-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("x.bin.coreterm-part");
+
+        // 没有临时文件：从头开始
+        assert_eq!(local_resume_offset(&part, 100), 0);
+
+        // 有半截：接着传
+        std::fs::write(&part, vec![0u8; 40]).unwrap();
+        assert_eq!(local_resume_offset(&part, 100), 40);
+
+        // 已经完整：偏移等于总长，剩下的循环读不到数据直接收尾
+        std::fs::write(&part, vec![0u8; 100]).unwrap();
+        assert_eq!(local_resume_offset(&part, 100), 100);
+
+        // 比目标还大：说明源文件变小了，残留作废
+        std::fs::write(&part, vec![0u8; 120]).unwrap();
+        assert_eq!(local_resume_offset(&part, 100), 0);
+        assert!(!part.exists());
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

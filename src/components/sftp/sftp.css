@@ -15,6 +15,97 @@
   position: relative;
 }
 
+/* 列表下方的虚线投递区：把"可以拖文件进来"这件事直接写在界面上 */
+.sftp-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 44px;
+  margin: 4px 8px 6px;
+  border: 1px dashed var(--c-border-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+.sftp-dropzone:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+
+.sftp .remote-side {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 双栏：本机 | 远程 并排。只面板够宽时才会被打开（按钮本身按容器宽度隐藏），
+   所以这里不再额外判断，保持两列各占一半。 */
+.sftp.is-dual {
+  flex-direction: row;
+}
+.sftp.is-dual .local-side {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* 双栏中间那一列：两个圆形方向按钮，垂直居中，占 34px */
+.sftp .dual-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 34px;
+  min-height: 0;
+  background: var(--c-bg-surface);
+  /* 只在两列之间留一条发丝线，不加底色分割带 */
+  border-left: 1px solid var(--c-border-subtle);
+  border-right: 1px solid var(--c-border-subtle);
+}
+.sftp .dual-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--c-border-strong);
+  background: var(--c-bg-surface);
+  color: var(--c-text-secondary);
+  box-shadow: var(--glass-shadow-sm);
+}
+.sftp .dual-btn:hover:not(:disabled) {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+.sftp .dual-btn:disabled {
+  opacity: 0.4;
+  box-shadow: none;
+}
+.sftp.is-dual .remote-side {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 双栏开着但面板又被拖窄：先收本机侧，保证远程列表还能用 */
+@container (max-width: 520px) {
+  .sftp.is-dual .local-side,
+  .sftp .dual-mid {
+    display: none;
+  }
+}
+
 /* ---------------- 工具栏图标按钮 ---------------- */
 .sftp .icon-btn,
 .cf .icon-btn {
@@ -770,4 +861,25 @@
 .pv-btn.primary:hover:not(:disabled) {
   background: var(--c-accent-hover);
   color: #fff;
+}
+
+/* 外部编辑器状态条：夹在路径条和文件列表之间，只在编辑中被跟踪时出现 */
+.sftp-edit-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 var(--pad-panel-x);
+  border-bottom: 1px solid var(--c-border-subtle);
+  background: var(--c-accent-soft);
+  color: var(--c-text-secondary);
+  font-size: var(--fs-11);
+}
+.sftp-edit-chip .link {
+  color: var(--c-accent);
+  font-size: var(--fs-11);
+}
+.sftp-edit-chip .link:hover {
+  text-decoration: underline;
 }
