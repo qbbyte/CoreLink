@@ -269,7 +269,7 @@ onMounted(() => {
 .svc-seg button.on {
   background: var(--c-bg-surface);
   color: var(--c-text-primary);
-  box-shadow: 0 1px 2px rgba(16, 28, 48, 0.08);
+  box-shadow: var(--shadow-card);
 }
 
 .svc-input {

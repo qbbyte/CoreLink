@@ -402,7 +402,7 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(28, 36, 48, 0.18);
+  background: var(--c-overlay);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   z-index: 100;
@@ -419,8 +419,8 @@ async function submit() {
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-lg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-border),
-    0 8px 32px rgba(28, 42, 66, 0.16);
+  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border),
+    var(--shadow-float);
   overflow: hidden;
 }
 
@@ -536,7 +536,7 @@ async function submit() {
 .seg button.on {
   background: var(--c-bg-surface);
   color: var(--c-accent);
-  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.08);
+  box-shadow: var(--shadow-card);
 }
 .key-row {
   display: flex;

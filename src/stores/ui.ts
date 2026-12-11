@@ -5,7 +5,7 @@
  */
 
 import { ptyInput } from "../api/ssh";
-import type { Snippet, TermFont, TermTheme } from "../types";
+import type { Snippet, TermFont, TermTheme, UiTheme } from "../types";
 import {
   writeAutoSuggest,
   writeLoginClear,
@@ -13,6 +13,7 @@ import {
   writeSnippets,
   writeTermFont,
   writeTermTheme,
+  writeUiTheme,
 } from "./persist";
 import { store } from "./state";
 
@@ -51,9 +52,38 @@ export function setTermFont(next: Partial<TermFont>) {
   writeTermFont(store.ui.termFont);
 }
 
+/** 设置里色卡的展示顺序与配色：只用来画小方块，真实颜色在 tokens.css */
+export const UI_THEMES: {
+  id: UiTheme;
+  label: string;
+  /** 底色 / 描边 / 强调色，够画一个 14px 的小样 */
+  bg: string;
+  border: string;
+  accent: string;
+}[] = [
+  { id: "light", label: "浅色", bg: "#f5f8fc", border: "#e3e8f0", accent: "#2f6bff" },
+  { id: "solarized", label: "纸感", bg: "#fdf6e3", border: "#e5dcc4", accent: "#268bd2" },
+  { id: "dark", label: "深色", bg: "#1b2028", border: "#2a323d", accent: "#5b8bff" },
+  { id: "night", label: "夜色", bg: "#1a1b26", border: "#2a2e42", accent: "#7aa2f7" },
+];
+
 export function setTermTheme(mode: TermTheme) {
   store.ui.termTheme = mode;
   writeTermTheme(mode);
+}
+
+/**
+ * 把界面主题写到 `<html data-theme>`：整套颜色都在 CSS 变量里，
+ * 这里只翻一个属性，组件不需要知道当前是什么主题。
+ */
+export function applyUiTheme(mode: UiTheme) {
+  document.documentElement.dataset.theme = mode;
+}
+
+export function setUiTheme(mode: UiTheme) {
+  store.ui.uiTheme = mode;
+  applyUiTheme(mode);
+  writeUiTheme(mode);
 }
 
 export function setLoginScript(text: string) {

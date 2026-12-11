@@ -5,10 +5,11 @@
  * 两边都只依赖这里，方向单一。
  */
 
-import type { Snippet, TermFont, TermTheme } from "../types";
+import type { Snippet, TermFont, TermTheme, UiTheme } from "../types";
 
 const KEY_FONT = "coreterm.termFont";
 const KEY_THEME = "coreterm.termTheme";
+const KEY_UI = "coreterm.uiTheme";
 const KEY_SCRIPT = "coreterm.loginScript";
 const KEY_CLEAR = "coreterm.loginScriptClear";
 const KEY_SUGGEST = "coreterm.autoSuggest";
@@ -56,6 +57,27 @@ export function readTermTheme(): TermTheme {
 export function writeTermTheme(mode: TermTheme) {
   try {
     localStorage.setItem(KEY_THEME, mode);
+  } catch {
+    // 忽略
+  }
+}
+
+/** 界面主题：默认浅色；老版本只存过 light / dark，这两值正好也是现在的 id */
+const UI_THEME_IDS: UiTheme[] = ["light", "solarized", "dark", "night"];
+
+export function readUiTheme(): UiTheme {
+  try {
+    const v = localStorage.getItem(KEY_UI) as UiTheme | null;
+    if (v && UI_THEME_IDS.includes(v)) return v;
+  } catch {
+    // 忽略
+  }
+  return "light";
+}
+
+export function writeUiTheme(mode: UiTheme) {
+  try {
+    localStorage.setItem(KEY_UI, mode);
   } catch {
     // 忽略
   }

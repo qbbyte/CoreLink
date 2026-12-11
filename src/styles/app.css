@@ -100,7 +100,7 @@ input {
   border-radius: var(--r-lg);
   overflow: hidden;
   background: var(--c-bg-surface);
-  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.04);
+  box-shadow: var(--shadow-card);
 }
 /* 工具面板同样是浮起卡片：两块圆角一致，中间的 8px 缝隙就是窗口底色透出来的沟 */
 .area-tool {
@@ -110,7 +110,7 @@ input {
   border-radius: var(--r-lg);
   overflow: hidden;
   background: var(--c-bg-surface);
-  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.04);
+  box-shadow: var(--shadow-card);
 }
 .area-status {
   grid-area: status;
@@ -207,7 +207,7 @@ body.is-row-resizing * {
     margin: 8px;
     z-index: 26;
     border: 1px solid var(--c-border-subtle);
-    box-shadow: -10px 0 28px rgba(28, 42, 66, 0.14);
+    box-shadow: var(--shadow-side);
     transform: translateX(calc(100% + 8px));
     transition: transform var(--dur-base) var(--ease);
   }
@@ -225,7 +225,7 @@ body.is-row-resizing * {
   position: absolute;
   inset: var(--h-titlebar) 0 var(--h-statusbar) 0;
   z-index: 25;
-  background: rgba(28, 42, 66, 0.1);
+  background: var(--c-press);
 }
 @media (max-width: 1100px) {
   .tool-scrim {

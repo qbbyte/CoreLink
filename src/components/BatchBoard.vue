@@ -661,10 +661,10 @@ kbd {
   overflow: hidden;
 }
 .res.ok {
-  border-color: rgba(26, 127, 55, 0.24);
+  border-color: color-mix(in srgb, var(--c-success) 32%, transparent);
 }
 .res.fail {
-  border-color: rgba(200, 60, 60, 0.3);
+  border-color: color-mix(in srgb, var(--c-danger) 32%, transparent);
 }
 .res-head {
   display: flex;

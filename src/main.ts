@@ -9,7 +9,10 @@ import "./components/settings/settings.css";
 import "./components/sftp/sftp.css";
 import "./components/terminal/terminal.css";
 
-import { store } from "./store";
+import { applyUiTheme, store } from "./store";
+
+// 主题在挂载前写进 <html>，避免首帧先画浅色再跳成深色
+applyUiTheme(store.ui.uiTheme);
 
 createApp(App).mount("#app");
 

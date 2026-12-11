@@ -179,7 +179,7 @@ function time(at: number) {
   height: 16px;
   line-height: 16px;
   border-radius: var(--r-xs);
-  background: var(--c-bg-subtle, rgba(28, 42, 66, 0.05));
+  background: var(--c-bg-subtle, var(--c-hover-weak));
   font-size: 10px;
   color: var(--c-text-secondary);
 }

@@ -140,7 +140,7 @@ function pick(cmd: string) {
   align-items: flex-start;
   justify-content: center;
   padding: 52px 16px 16px;
-  background: rgba(16, 24, 40, 0.18);
+  background: var(--c-overlay);
 }
 .hist-panel {
   display: flex;
@@ -151,7 +151,7 @@ function pick(cmd: string) {
   border: 1px solid var(--c-border-subtle);
   border-radius: var(--r-lg, 10px);
   background: var(--c-bg-surface);
-  box-shadow: 0 16px 40px rgba(16, 24, 40, 0.2);
+  box-shadow: var(--shadow-pop);
 }
 .hist-head {
   display: flex;

@@ -627,7 +627,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(28, 36, 48, 0.18);
+  background: var(--c-overlay);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   z-index: 120;
@@ -642,8 +642,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-lg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-rim),
-    0 0 0 1.5px rgba(28, 36, 48, 0.05), 0 8px 32px rgba(28, 42, 66, 0.16);
+  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-rim),
+    0 0 0 1.5px var(--c-inlay), var(--shadow-float);
   overflow: hidden;
 }
 
@@ -729,9 +729,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   background: var(--c-accent-soft);
 }
 .fw-kind.remote {
-  color: var(--c-warn, #b26a00);
-  border-color: rgba(178, 106, 0, 0.24);
-  background: rgba(178, 106, 0, 0.08);
+  color: var(--c-warning);
+  border-color: color-mix(in srgb, var(--c-warning) 32%, transparent);
+  background: color-mix(in srgb, var(--c-warning) 12%, transparent);
 }
 
 .fw-keep {
@@ -860,7 +860,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 /* 停止失败：整行换成危险色底 + 红线，图标 title 说明原因；
    规则本身还活着，再点一次停止就是重试 */
 .fw-list li.is-failed {
-  border-color: rgba(207, 34, 46, 0.32);
+  border-color: color-mix(in srgb, var(--c-danger) 32%, transparent);
   background: var(--c-danger-soft);
 }
 .fw-fail {
@@ -899,7 +899,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 .fw-seg button.on {
   background: var(--c-bg-surface);
   color: var(--c-accent);
-  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.08);
+  box-shadow: var(--shadow-card);
 }
 
 .fw-row {

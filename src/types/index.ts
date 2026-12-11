@@ -9,6 +9,9 @@ export type ConnStatus = "offline" | "connecting" | "online" | "error";
 
 export type TermTheme = "dark" | "light";
 
+/** 界面主题：只换颜色令牌，终端配色是另一个开关（termTheme） */
+export type UiTheme = "light" | "solarized" | "dark" | "night";
+
 export type TransferDirection = "up" | "down";
 
 export type TransferStatus = "running" | "done" | "failed";

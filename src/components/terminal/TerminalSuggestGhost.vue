@@ -51,7 +51,7 @@ defineProps<{
   white-space: pre;
   pointer-events: none;
   user-select: none;
-  color: rgba(28, 36, 48, 0.34);
+  color: var(--ghost-fg);
   letter-spacing: 0.2px;
 }
 .suggest-ghost.is-dark {
@@ -71,8 +71,8 @@ defineProps<{
   letter-spacing: 0;
   white-space: pre;
   border-radius: 3px;
-  color: rgba(28, 36, 48, 0.42);
-  background: rgba(28, 36, 48, 0.07);
+  color: var(--ghost-fg-strong);
+  background: var(--ghost-bg);
 }
 .is-dark .sug-count {
   color: rgba(214, 221, 230, 0.45);

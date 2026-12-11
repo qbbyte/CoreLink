@@ -21,6 +21,7 @@ import type {
   TermFont,
   TermTheme,
   TransferTask,
+  UiTheme,
 } from "../types";
 import {
   readAutoSuggest,
@@ -31,6 +32,7 @@ import {
   readSnippets,
   readTermFont,
   readTermTheme,
+  readUiTheme,
   type ForwardBookmark,
 } from "./persist";
 
@@ -179,8 +181,10 @@ export const store = reactive({
     workView: "terminal" as "terminal" | "hosts" | "batch",
     /** 递增即请求侧栏聚焦搜索框 */
     searchFocusTick: 0,
-    /** 终端配色：只有终端区跟着变，其余 UI 始终浅色 */
+    /** 终端配色：只有终端区跟着变，其余 UI 由 uiTheme 管 */
     termTheme: readTermTheme() as TermTheme,
+    /** 界面主题：浅色 / 深色，只换 CSS 变量 */
+    uiTheme: readUiTheme() as UiTheme,
     /** 字体与字号 */
     termFont: readTermFont() as TermFont,
     /** 连接成功后自动执行的命令（只影响当前会话） */

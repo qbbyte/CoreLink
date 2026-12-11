@@ -189,7 +189,7 @@ watch(
 }
 .tab:hover {
   color: var(--c-text-primary);
-  background: rgba(28, 42, 66, 0.05);
+  background: var(--c-hover-weak);
 }
 /* 选中：白底胶囊 + 细边，和下面的工作区卡片连成一体 */
 .tab-active,
@@ -198,7 +198,7 @@ watch(
   background: var(--c-bg-surface);
   box-shadow:
     inset 0 0 0 1px var(--c-border-subtle),
-    0 1px 2px rgba(28, 42, 66, 0.06);
+    var(--shadow-card);
 }
 .tab-name {
   font-size: var(--fs-12);
@@ -238,7 +238,7 @@ watch(
   transition: background var(--dur-fast), color var(--dur-fast);
 }
 .tab-add:hover {
-  background: rgba(28, 42, 66, 0.06);
+  background: var(--c-hover-weak);
   color: var(--c-text-primary);
 }
 
@@ -262,7 +262,7 @@ watch(
   transition: background var(--dur-fast), color var(--dur-fast);
 }
 .win-btn:hover {
-  background: rgba(28, 36, 48, 0.06);
+  background: var(--c-inlay);
   color: var(--c-text-primary);
 }
 .win-close:hover {

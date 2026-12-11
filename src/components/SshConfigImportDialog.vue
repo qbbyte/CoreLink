@@ -248,7 +248,7 @@ watch(
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(28, 36, 48, 0.18);
+  background: var(--c-overlay);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   z-index: 100;
@@ -264,8 +264,8 @@ watch(
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-lg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-border),
-    0 8px 32px rgba(28, 42, 66, 0.16);
+  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border),
+    var(--shadow-float);
   overflow: hidden;
 }
 
@@ -310,8 +310,8 @@ watch(
   margin: var(--s-2) var(--pad-dialog-x) 0;
   padding: 6px 8px;
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, #d19a00 10%, transparent);
-  color: #8a6400;
+  background: color-mix(in srgb, var(--c-warning) 12%, transparent);
+  color: var(--c-warning);
   font-size: var(--fs-11);
   line-height: 1.5;
 }
@@ -384,8 +384,8 @@ watch(
   font-size: 10px;
 }
 .tag-warn {
-  background: color-mix(in srgb, #d19a00 14%, transparent);
-  color: #8a6400;
+  background: color-mix(in srgb, var(--c-warning) 16%, transparent);
+  color: var(--c-warning);
 }
 .tag-dim {
   color: var(--c-text-disabled);
@@ -400,7 +400,7 @@ watch(
 .im-err {
   margin: 0 var(--pad-dialog-x);
   font-size: var(--fs-11);
-  color: #c0392b;
+  color: var(--c-danger);
   line-height: 1.5;
 }
 .im-note {

@@ -229,7 +229,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   position: fixed;
   inset: 0;
   z-index: 118;
-  background: rgba(28, 36, 48, 0.1);
+  background: var(--c-press);
 }
 .sn {
   position: absolute;
@@ -243,8 +243,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-lg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px var(--glass-border),
-    0 8px 28px rgba(28, 42, 66, 0.16);
+  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border),
+    var(--shadow-float);
   overflow: hidden;
 }
 .sn-head {
@@ -305,7 +305,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 .sn-seg button.on {
   background: var(--c-bg-surface);
   color: var(--c-accent);
-  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.08);
+  box-shadow: var(--shadow-card);
 }
 .sn-n {
   font-size: 10px;
