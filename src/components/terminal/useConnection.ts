@@ -22,6 +22,7 @@ import {
   openBookmarkedForwards,
   refreshForwards,
   rememberOs,
+  probeOs,
   resetSftp,
   resetSysmon,
   saveCredential,
@@ -33,7 +34,6 @@ import {
 } from "../../store";
 import type { ErrorPayload, ProxyConfig } from "../../types";
 import { b64ToBytes } from "../../utils/bytes";
-import { osProbe } from "../../api/osprobe";
 import { forgetHost, ptyInput, sshConnect, sshDisconnect } from "../../api/ssh";
 
 export interface ConnectForm {
@@ -65,6 +65,8 @@ const MAX_RETRY = 3;
 const RETRY_DELAY_MS = 3000;
 /** 登录脚本下发延迟：等远端 shell 先把提示符画出来再输入 */
 const LOGIN_SCRIPT_DELAY_MS = 400;
+/** 系统识别失败后的重试间隔：刚连上时通道偶有未就绪，隔一会儿再来一次就成 */
+const OS_PROBE_RETRY_MS = 2500;
 
 export function useConnection(opts: {
   tabId: string;
@@ -249,12 +251,13 @@ export function useConnection(opts: {
 
       // 顺带认一下远端是什么系统：只跑一次、结果写回会话，失败完全不影响连接。
       // 放在转发之前是因为它更快（一条 `cat`），早一点回填图标用户能立刻看到。
+      // 失败再来一次：刚连上时偶尔会撞上 sshd 还在初始化通道，第二次基本都成。
       if (opts.sessionId.value) {
         const sid = opts.sessionId.value;
         const meta = opts.meta.value ? { ...opts.meta.value } : undefined;
-        void osProbe(sid)
-          .then((info) => rememberOs(meta, info))
-          .catch(() => {});
+        void probeOs(sid, meta, true).then((ok) => {
+          if (!ok) setTimeout(() => void probeOs(sid, meta), OS_PROBE_RETRY_MS);
+        });
       }
 
       // 会话里存过转发规则就连上自动开：单条失败只跳过这一条，不打断终端

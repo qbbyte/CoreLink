@@ -7,11 +7,11 @@
  */
 
 import { computed, ref } from "vue";
-import { Pencil, Plus, Trash2, FileDown, Search } from "lucide-vue-next";
+import { Pencil, Plus, RefreshCw, Trash2, FileDown, Search } from "lucide-vue-next";
 
 import OsIcon from "./common/OsIcon.vue";
 import { brandTint, hasBrandGlyph } from "./common/osBadge";
-import { deleteSession, openSession, store } from "../store";
+import { deleteSession, openSession, probeOs, store } from "../store";
 import type { SessionMeta } from "../types";
 
 const q = ref("");
@@ -91,6 +91,27 @@ async function remove(s: SessionMeta) {
   if (!confirm(`删除会话「${s.name}」？该操作不可撤销。`)) return;
   await deleteSession(s.id);
 }
+
+/** 这一行是否连着：连着才能跑识别（识别走的是已建立会话上的 `exec`） */
+function liveId(s: SessionMeta): string {
+  const tab = store.tabs.find((t) => t.id === s.id);
+  if (!tab || tab.status !== "online") return "";
+  return store.conns[s.id]?.sessionId ?? "";
+}
+
+/** 正在识别的行：按钮转起来，避免连点 */
+const probing = ref("");
+
+async function probeNow(s: SessionMeta) {
+  const sid = liveId(s);
+  if (!sid || probing.value) return;
+  probing.value = s.id;
+  try {
+    await probeOs(sid, s);
+  } finally {
+    probing.value = "";
+  }
+}
 </script>
 
 <template>
@@ -162,6 +183,15 @@ async function remove(s: SessionMeta) {
           {{ stateOf(s).text }}
         </span>
         <span class="acts">
+          <button
+            v-if="liveId(s)"
+            class="mini"
+            :class="{ busy: probing === s.id }"
+            title="重新识别系统"
+            @click.stop="probeNow(s)"
+          >
+            <RefreshCw :size="11" :stroke-width="1.5" />
+          </button>
           <button class="mini" title="编辑" @click.stop="edit(s)">
             <Pencil :size="11" :stroke-width="1.5" />
           </button>
@@ -300,7 +330,7 @@ async function remove(s: SessionMeta) {
 .btable-head,
 .brow {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) minmax(120px, 200px) 96px 82px 52px;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(120px, 200px) 96px 82px 78px;
   align-items: center;
   gap: var(--s-2);
 }
@@ -433,6 +463,19 @@ async function remove(s: SessionMeta) {
   color: var(--c-text-primary);
 }
 
+/* 识别中：图标原地转，宽度不变，行不会抖 */
+.mini.busy {
+  color: var(--c-accent);
+}
+.mini.busy :deep(svg) {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .bempty {
   margin: 0;
   padding: 40px var(--s-3);
@@ -445,7 +488,7 @@ async function remove(s: SessionMeta) {
 @media (max-width: 1180px) {
   .btable-head,
   .brow {
-    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 82px 52px;
+    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 82px 78px;
   }
   .cell-group,
   .col-group {

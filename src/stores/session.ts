@@ -6,6 +6,7 @@
  */
 
 import { sessionDelete, sessionList, sessionUpsert } from "../api/session";
+import { osProbe } from "../api/osprobe";
 import { sshDisconnect } from "../api/ssh";
 import type { ConnStatus, SessionMeta } from "../types";
 import { deleteCredential } from "./credential";
@@ -56,6 +57,33 @@ export async function rememberOs(
     });
   } catch {
     // 落盘失败只影响图标，不值得打断已经连上的会话
+  }
+}
+
+/**
+ * 探一次远端系统并写回会话。
+ *
+ * @param sessionId 已建立的会话 id（空串直接返回 false，调用方不用判断）
+ * @param meta 会话元数据，用于定位 `sessions.json` 里那一条
+ * @param quiet 失败时不写事件日志（自动重试用得到，避免刷屏）
+ * @returns 是否成功
+ */
+export async function probeOs(
+  sessionId: string,
+  meta: SessionMeta | undefined,
+  quiet = false
+): Promise<boolean> {
+  if (!sessionId) return false;
+  try {
+    const info = await osProbe(sessionId);
+    await rememberOs(meta, info);
+    return true;
+  } catch (e) {
+    if (!quiet) {
+      const why = e instanceof Error ? e.message : String(e);
+      pushLog("warn", "系统识别", `读不到远端系统信息：${why}`);
+    }
+    return false;
   }
 }
 
