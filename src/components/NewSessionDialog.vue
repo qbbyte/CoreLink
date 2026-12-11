@@ -10,6 +10,7 @@ import {
   type SessionMeta,
 } from "../store";
 import { errText } from "../utils/error";
+import { allGroupPaths, normalizeGroup } from "../utils/groups";
 
 type ProxyKind = "direct" | "socks5" | "jump";
 
@@ -34,6 +35,9 @@ const err = ref("");
 const busy = ref(false);
 
 const proxyOpen = ref(false);
+
+/** 已有分组路径，作为输入建议：想放进「生产/华东」不必手打一遍 */
+const groupHints = computed(() => allGroupPaths(store.sessions));
 
 /** 切换途径时给出该类型惯用端口，省得用户手改 */
 function setProxyKind(kind: ProxyKind) {
@@ -149,7 +153,7 @@ async function submit() {
   const payload: SessionMeta = {
     id: store.ui.editing?.id ?? crypto.randomUUID(),
     name: form.value.name,
-    group: form.value.group,
+    group: normalizeGroup(form.value.group),
     host: form.value.host,
     port: Number(form.value.port) || 22,
     user: form.value.user,
@@ -199,9 +203,13 @@ async function submit() {
             <input
               v-model="form.group"
               class="input"
-              placeholder="例如 生产环境（可留空）"
+              list="group-hints"
+              placeholder="生产/华东/Web（可留空）"
               spellcheck="false"
             />
+            <datalist id="group-hints">
+              <option v-for="g in groupHints" :key="g" :value="g" />
+            </datalist>
           </label>
         </div>
         <div class="row">

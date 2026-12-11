@@ -95,15 +95,7 @@ export async function deleteSession(id: string) {
   if (meta) await deleteCredential(meta);
 }
 
-export function groupsOf(sessions: SessionMeta[]) {
-  const map = new Map<string, SessionMeta[]>();
-  for (const s of sessions) {
-    const key = s.group || "未分组";
-    if (!map.has(key)) map.set(key, []);
-    map.get(key)!.push(s);
-  }
-  return [...map.entries()].map(([name, list]) => ({ name, sessions: list }));
-}
+// 分组不走这里：分组树由 src/utils/groups.ts 从会话列表现算（路径 `/` 分层）
 
 // ---------------------------------------------------------------- 标签
 

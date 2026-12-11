@@ -6,15 +6,17 @@
  * 列表数据就是 store.sessions，与左侧会话树同源，不存在两套。
  */
 
-import { computed, ref } from "vue";
-import { Pencil, Plus, RefreshCw, Trash2, FileDown, Search } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import { Pencil, Plus, RefreshCw, Trash2, FileDown, Search, ChevronRight, ListTree, X } from "lucide-vue-next";
 
 import OsIcon from "./common/OsIcon.vue";
 import { brandTint, hasBrandGlyph } from "./common/osBadge";
 import { deleteSession, openSession, probeOs, store } from "../store";
+import { groupTree, leafName, splitGroup, underGroup, type GroupNode } from "../utils/groups";
 import type { SessionMeta } from "../types";
 
 const q = ref("");
+/** `*` 全部；`""` 未分组；其余是分组完整路径（含子树） */
 const filter = ref("*");
 
 /** 已打开的标签才有连接状态，其余一律"未连接" */
@@ -26,19 +28,51 @@ function stateOf(s: SessionMeta) {
   return { text: "已断开", cls: "off" };
 }
 
-const chips = computed(() => {
-  const count = new Map<string, number>();
-  for (const s of store.sessions) {
-    const g = s.group || "未分组";
-    count.set(g, (count.get(g) ?? 0) + 1);
-  }
-  return [...count.entries()].map(([name, n]) => ({ name, n }));
+// ------------------------------------------------------------ 分组树
+const tree = computed(() => groupTree(store.sessions));
+
+/** 收起的目录路径；空集合就是全展开 */
+const collapsed = ref<Set<string>>(new Set());
+
+/** 分组树占 196px，窄工作区默认收起来，把宽度还给地址列 */
+const treeOpen = ref(typeof window === "undefined" ? true : window.innerWidth >= 900);
+
+/** 拍平成行来渲染：有展开/收起，就不必写递归组件 */
+const treeRows = computed(() => {
+  const out: (GroupNode & { kids: boolean })[] = [];
+  const walk = (nodes: GroupNode[]) => {
+    for (const n of nodes) {
+      out.push({ ...n, kids: n.children.length > 0 });
+      if (n.children.length && !collapsed.value.has(n.path)) walk(n.children);
+    }
+  };
+  walk(tree.value);
+  return out;
+});
+
+function toggleNode(path: string) {
+  const next = new Set(collapsed.value);
+  if (next.has(path)) next.delete(path);
+  else next.add(path);
+  collapsed.value = next;
+}
+
+function pick(path: string) {
+  filter.value = filter.value === path ? "*" : path;
+}
+
+// 选中的目录被删空（最后一台主机移走后）就退回「全部」，不留空表
+watch(tree, (nodes) => {
+  if (filter.value === "*") return;
+  const alive = (list: GroupNode[]): boolean =>
+    list.some((n) => n.path === filter.value || alive(n.children));
+  if (!alive(nodes)) filter.value = "*";
 });
 
 const rows = computed(() => {
   const kw = q.value.trim().toLowerCase();
   return store.sessions.filter((s) => {
-    if (filter.value !== "*" && (s.group || "未分组") !== filter.value) return false;
+    if (filter.value !== "*" && !underGroup(s.group ?? "", filter.value)) return false;
     if (!kw) return true;
     return (
       s.name.toLowerCase().includes(kw) ||
@@ -51,10 +85,22 @@ const rows = computed(() => {
   });
 });
 
-/** 分组名决定图标颜色：同一组的主机一眼能归到一起 */
+/** 顶栏那句「在哪个目录里」，多级路径下必须显式说清楚 */
+const filterLabel = computed(() => {
+  if (filter.value === "*") return "全部主机";
+  if (filter.value === "") return "未分组";
+  return filter.value;
+});
+
+/** 分组列只放叶子名，完整路径进 title，窄列也不至于被截成「生产…」 */
+function groupLabel(s: SessionMeta) {
+  return leafName(s.group ?? "");
+}
+
+/** 分组名决定图标颜色：同一组的主机一眼能归到一起（按根分组算，子树共用一色） */
 const PALETTE = ["#2f6bff", "#0b7285", "#1a7f37", "#4c5bd4", "#57606a"];
 function tintOf(s: SessionMeta) {
-  const key = s.group || s.name;
+  const key = splitGroup(s.group ?? "")[0] || s.name;
   let h = 0;
   for (let i = 0; i < key.length; i += 1) h = (h * 31 + key.charCodeAt(i)) % 997;
   return PALETTE[h % PALETTE.length];
@@ -129,6 +175,14 @@ async function probeNow(s: SessionMeta) {
 <template>
   <div class="board">
     <div class="bhead">
+      <button
+        class="btn-icon"
+        :class="{ on: treeOpen }"
+        :title="treeOpen ? '收起分组树' : '展开分组树'"
+        @click="treeOpen = !treeOpen"
+      >
+        <ListTree :size="15" :stroke-width="1.6" />
+      </button>
       <label class="search-wrap">
         <Search :size="13" :stroke-width="1.5" class="search-icon" />
         <input v-model="q" class="search" placeholder="搜索主机或 user@hostname" spellcheck="false" />
@@ -144,86 +198,112 @@ async function probeNow(s: SessionMeta) {
       </button>
     </div>
 
-    <div v-if="chips.length > 1" class="bchips">
-      <button class="bchip" :class="{ on: filter === '*' }" @click="filter = '*'">
-        全部 <span class="n">{{ store.sessions.length }}</span>
-      </button>
-      <button
-        v-for="c in chips"
-        :key="c.name"
-        class="bchip"
-        :class="{ on: filter === c.name }"
-        @click="filter = filter === c.name ? '*' : c.name"
-      >
-        {{ c.name }} <span class="n">{{ c.n }}</span>
-      </button>
-    </div>
-
-    <div class="btable-head">
-      <span class="col-main">主机</span>
-      <span class="col-addr">地址</span>
-      <span class="col-os">系统</span>
-      <span class="col-group">分组</span>
-      <span class="col-state">状态</span>
-    </div>
-
-    <div class="btable scroll-y">
-      <div
-        v-for="s in rows"
-        :key="s.id"
-        class="brow"
-        @click="openSession(s)"
-      >
-        <span
-          class="avatar"
-          :class="{ brand: isBrandRow(s) }"
-          :style="{ '--tint': tintFor(s), '--tint-soft': `${tintFor(s)}22` }"
+    <div class="bbody" :class="{ 'tree-open': treeOpen }">
+      <aside v-if="treeOpen" class="btree">
+        <button class="tnode all" :class="{ on: filter === '*' }" @click="filter = '*'">
+          <span class="tname">全部主机</span>
+          <span class="tcount tabular">{{ store.sessions.length }}</span>
+        </button>
+        <button
+          v-for="n in treeRows"
+          :key="n.path || 'ungrouped'"
+          class="tnode"
+          :class="{ on: filter === n.path, dim: n.path === '' }"
+          :style="{ paddingLeft: `${6 + n.depth * 13}px` }"
+          :title="n.path || '未分组'"
+          @click="pick(n.path)"
         >
-          <OsIcon :os="s.os" :distro="s.osDistro" :name="s.osName" :size="15" />
-        </span>
-        <span class="cell-main">
-          <b class="name ellipsis">{{ s.name }}</b>
-          <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
-        </span>
-        <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
-        <span
-          class="cell-os ellipsis"
-          :class="{ muted: osLabel(s) === '未识别' }"
-          :title="s.osName || osLabel(s)"
-        >
-          {{ osLabel(s) }}
-        </span>
-        <span class="cell-group">
-          <span v-if="s.group" class="pill">{{ s.group }}</span>
-        </span>
-        <span class="cell-state">
-          <span class="dot" :class="stateOf(s).cls === 'on' ? 'dot-online' : stateOf(s).cls === 'busy' ? 'dot-connecting' : 'dot-offline'"></span>
-          {{ stateOf(s).text }}
-        </span>
-        <span class="acts">
-          <button
-            v-if="liveId(s)"
-            class="mini"
-            :class="{ busy: probing === s.id }"
-            title="重新识别系统"
-            @click.stop="probeNow(s)"
+          <span
+            class="tchev"
+            :class="{ off: !n.kids, closed: collapsed.has(n.path) }"
+            @click.stop="n.kids && toggleNode(n.path)"
           >
-            <RefreshCw :size="11" :stroke-width="1.5" />
-          </button>
-          <button class="mini" title="编辑" @click.stop="edit(s)">
-            <Pencil :size="11" :stroke-width="1.5" />
-          </button>
-          <button class="mini" title="删除" @click.stop="remove(s)">
-            <Trash2 :size="11" :stroke-width="1.5" />
-          </button>
-        </span>
-      </div>
+            <ChevronRight v-if="n.kids" :size="11" :stroke-width="1.8" />
+          </span>
+          <span class="tname ellipsis">{{ n.name }}</span>
+          <span class="tcount tabular">{{ n.total }}</span>
+        </button>
+      </aside>
 
-      <p v-if="!rows.length" class="bempty">
-        <template v-if="!store.sessionsLoaded">正在读取会话…</template>
-        <template v-else-if="q">没有匹配的主机</template>
-        <template v-else>还没有主机，点右上角「新建主机」，或从 ~/.ssh/config 导入。</template>
-      </p>
+      <div class="bmain">
+        <div class="bsub">
+          <span class="bsub-name">{{ filterLabel }}</span>
+          <span class="bsub-n tabular">{{ rows.length }} 台</span>
+          <!-- 树收起时也得有条退路，不能把用户锁在一个看不见的过滤条件里 -->
+          <button v-if="filter !== '*'" class="bsub-x" @click="filter = '*'">
+            <X :size="10" :stroke-width="1.8" />
+            全部
+          </button>
+        </div>
+
+        <div class="btable-head">
+          <span class="col-main">主机</span>
+          <span class="col-addr">地址</span>
+          <span class="col-os">系统</span>
+          <span class="col-group">分组</span>
+          <span class="col-state">状态</span>
+        </div>
+
+        <div class="btable scroll-y">
+          <div
+            v-for="s in rows"
+            :key="s.id"
+            class="brow"
+            @click="openSession(s)"
+          >
+            <span
+              class="avatar"
+              :class="{ brand: isBrandRow(s) }"
+              :style="{ '--tint': tintFor(s), '--tint-soft': `${tintFor(s)}22` }"
+            >
+              <OsIcon :os="s.os" :distro="s.osDistro" :name="s.osName" :size="15" />
+            </span>
+            <span class="cell-main">
+              <b class="name ellipsis">{{ s.name }}</b>
+              <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
+            </span>
+            <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
+            <span
+              class="cell-os ellipsis"
+              :class="{ muted: osLabel(s) === '未识别' }"
+              :title="s.osName || osLabel(s)"
+            >
+              {{ osLabel(s) }}
+            </span>
+            <span class="cell-group">
+              <span v-if="s.group" class="pill" :title="s.group">{{ groupLabel(s) }}</span>
+            </span>
+            <span class="cell-state">
+              <span class="dot" :class="stateOf(s).cls === 'on' ? 'dot-online' : stateOf(s).cls === 'busy' ? 'dot-connecting' : 'dot-offline'"></span>
+              {{ stateOf(s).text }}
+            </span>
+            <span class="acts">
+              <button
+                v-if="liveId(s)"
+                class="mini"
+                :class="{ busy: probing === s.id }"
+                title="重新识别系统"
+                @click.stop="probeNow(s)"
+              >
+                <RefreshCw :size="11" :stroke-width="1.5" />
+              </button>
+              <button class="mini" title="编辑" @click.stop="edit(s)">
+                <Pencil :size="11" :stroke-width="1.5" />
+              </button>
+              <button class="mini" title="删除" @click.stop="remove(s)">
+                <Trash2 :size="11" :stroke-width="1.5" />
+              </button>
+            </span>
+          </div>
+
+          <p v-if="!rows.length" class="bempty">
+            <template v-if="!store.sessionsLoaded">正在读取会话…</template>
+            <template v-else-if="q">没有匹配的主机</template>
+            <template v-else-if="filter !== '*'">这个分组下还没有主机</template>
+            <template v-else>还没有主机，点右上角「新建主机」，或从 ~/.ssh/config 导入。</template>
+          </p>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -305,43 +385,150 @@ async function probeNow(s: SessionMeta) {
   background: var(--c-accent-hover);
 }
 
-.bchips {
+/* 分组树开关：常态是灰的，收起时给一点点底表示"这里是关着的" */
+.btn-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-text-secondary);
+}
+.btn-icon:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+.btn-icon.on {
+  color: var(--c-accent);
+}
+
+/* 左树右表：分组是有层级的，一排放不下，也不再靠横滚 chips */
+.bbody {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.btree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 0 0 196px;
+  width: 196px;
+  padding: 8px 6px 14px;
+  border-right: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.tnode {
   display: flex;
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  padding: 8px var(--pad-panel-x) 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  text-align: left;
+  cursor: default;
 }
-.bchips::-webkit-scrollbar {
-  display: none;
-}
-.bchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--c-border-subtle);
-  border-radius: 999px;
-  background: var(--c-bg-subtle);
-  font-size: var(--fs-11);
-  color: var(--c-text-tertiary);
-}
-.bchip:hover {
-  border-color: var(--c-border-strong);
+.tnode:hover {
+  background: var(--c-bg-hover);
   color: var(--c-text-primary);
 }
-.bchip.on {
-  border-color: var(--c-accent);
+.tnode.on {
   background: var(--c-accent-soft);
   color: var(--c-accent);
 }
-.n {
-  opacity: 0.7;
-  font-variant-numeric: tabular-nums;
+.tnode.all {
+  margin-bottom: 3px;
+  font-weight: 500;
+}
+/* 未分组不是真分组，压暗一档 */
+.tnode.dim .tname {
+  color: var(--c-text-disabled);
+}
+.tnode.on.dim .tname {
+  color: var(--c-accent);
+}
+.tchev {
+  display: grid;
+  place-items: center;
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  color: var(--c-text-disabled);
+}
+.tchev svg {
+  transform: rotate(90deg);
+  transition: transform 0.12s ease;
+}
+.tchev.closed svg {
+  transform: rotate(0deg);
+}
+.tchev.off {
+  visibility: hidden;
+}
+.tname {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tcount {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--c-text-disabled);
+}
+.tnode.on .tcount {
+  color: var(--c-accent);
+  opacity: 0.75;
+}
+
+.bmain {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.bsub {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 8px var(--pad-panel-x) 0;
+}
+.bsub-name {
+  font-size: var(--fs-11);
+  font-weight: 500;
+  color: var(--c-text-secondary);
+}
+.bsub-n {
+  font-size: 10px;
+  color: var(--c-text-disabled);
+}
+.bsub-x {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  margin-left: 2px;
+  padding: 0 6px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: 999px;
+  background: var(--c-bg-subtle);
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+}
+.bsub-x:hover {
+  border-color: var(--c-border-strong);
+  color: var(--c-text-primary);
 }
 
 /* 表头与数据行共用同一套列宽，保证 IP 一列对得齐 */
@@ -512,27 +699,44 @@ async function probeNow(s: SessionMeta) {
   color: var(--c-text-tertiary);
 }
 
-/* 窄一些的工作区按「先分组、后系统」的顺序收列：地址和状态永远留着 */
+/* 窄一些的工作区按「分组树开着就先收分组列」的顺序让位：树里已经有层级了，
+   分组列纯属重复；树收起来时这一列必须留着，否则分组信息彻底看不见。 */
 @media (max-width: 1060px) {
-  .btable-head,
-  .brow {
+  .btree {
+    flex-basis: 168px;
+    width: 168px;
+  }
+}
+
+@media (max-width: 980px) {
+  .bbody.tree-open .btable-head,
+  .bbody.tree-open .brow {
     grid-template-columns:
       28px minmax(0, 1fr) minmax(110px, 1fr) minmax(90px, 140px) 82px 78px;
   }
-  .cell-group,
-  .col-group {
+  .bbody.tree-open .cell-group,
+  .bbody.tree-open .col-group {
     display: none;
   }
 }
 
 @media (max-width: 880px) {
-  .btable-head,
-  .brow {
-    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 82px 78px;
+  .btree {
+    flex-basis: 148px;
+    width: 148px;
   }
-  .cell-os,
-  .col-os {
+  .bbody .btable-head,
+  .bbody .brow {
+    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) minmax(90px, 120px) 82px 78px;
+  }
+  .bbody .cell-os,
+  .bbody .col-os {
     display: none;
+  }
+  /* 再窄一档：树开着时连分组列一起收，表只剩主机/地址/状态 */
+  .bbody.tree-open .btable-head,
+  .bbody.tree-open .brow {
+    grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 82px 78px;
   }
 }
 </style>

@@ -23,6 +23,7 @@ import {
 } from "lucide-vue-next";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { runBatch, stopBatch, store } from "../store";
+import { splitGroup, UNGROUPED } from "../utils/groups";
 import type { BatchResult } from "../types";
 
 const q = ref("");
@@ -30,10 +31,13 @@ const filter = ref("*");
 const err = ref("");
 const copied = ref("");
 
+/** 批量执行只按顶层分组筛：几十个二级目录在这里摆一排 chips 反而碍事 */
+const groupKey = (group: string | undefined) => splitGroup(group ?? "")[0] || UNGROUPED;
+
 const rows = computed(() => {
   const kw = q.value.trim().toLowerCase();
   return store.sessions.filter((s) => {
-    if (filter.value !== "*" && (s.group || "未分组") !== filter.value) return false;
+    if (filter.value !== "*" && groupKey(s.group) !== filter.value) return false;
     if (!kw) return true;
     return (
       s.name.toLowerCase().includes(kw) ||
@@ -46,7 +50,7 @@ const rows = computed(() => {
 const chips = computed(() => {
   const count = new Map<string, number>();
   for (const s of store.sessions) {
-    const g = s.group || "未分组";
+    const g = groupKey(s.group);
     count.set(g, (count.get(g) ?? 0) + 1);
   }
   return [...count.entries()].map(([name, n]) => ({ name, n }));
@@ -177,7 +181,7 @@ function clearResults() {
             <b class="ellipsis">{{ s.name }}</b>
             <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
           </span>
-          <span v-if="s.group" class="pill">{{ s.group }}</span>
+          <span v-if="s.group" class="pill" :title="s.group">{{ s.group }}</span>
         </label>
         <p v-if="!rows.length" class="empty">没有匹配的主机。</p>
       </div>
