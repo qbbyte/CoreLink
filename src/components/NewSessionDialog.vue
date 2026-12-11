@@ -409,7 +409,7 @@ async function submit() {
 }
 
 .dlg {
-  width: 460px;
+  width: 480px;
   max-width: calc(100vw - 48px);
   /* 显式声明纵向排列：这个类名和设置面板的弹窗外壳曾经撞过名，
      当时被那份全局 `display:flex` 摆成了横向三栏，别再依赖默认值 */
@@ -418,7 +418,7 @@ async function submit() {
   background: var(--glass-bg-elevated);
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-xl);
   box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border),
     var(--shadow-float);
   overflow: hidden;
@@ -427,34 +427,40 @@ async function submit() {
 .dlg-head {
   display: flex;
   align-items: center;
-  height: 44px;
-  padding: 0 var(--pad-dialog-x);
+  height: 48px;
+  padding: 0 14px 0 var(--pad-dialog-x);
   border-bottom: 1px solid var(--c-border-subtle);
 }
 .dlg-title {
   flex: 1 1 auto;
   font-size: var(--fs-15);
   font-weight: 600;
+  letter-spacing: 0.01em;
 }
 .close {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--r-sm);
   color: var(--c-text-tertiary);
+  transition:
+    background var(--dur-fast),
+    color var(--dur-fast);
 }
 .close:hover {
   background: var(--c-bg-hover);
   color: var(--c-text-primary);
 }
 
+/* 字段之间的纵向节奏：12px 的行距 + 6px 的标签间距，四个主题完全一致，
+   变的只有颜色，所以来回切主题不会出现"某套看着更挤"的感觉 */
 .dlg-body {
-  padding: var(--pad-dialog-y) var(--pad-dialog-x);
+  padding: 18px var(--pad-dialog-x) 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s-3);
 }
 .row {
   display: flex;
@@ -464,24 +470,24 @@ async function submit() {
   flex: 1 1 auto;
 }
 .port {
-  flex: 0 0 92px;
+  flex: 0 0 96px;
 }
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 .label {
   font-size: var(--fs-11);
-  color: var(--c-text-tertiary);
+  color: var(--c-text-secondary);
 }
 .input {
-  height: 30px;
+  height: 32px;
   width: 100%;
-  padding: 0 var(--s-2);
+  padding: 0 10px;
   border: 1px solid var(--c-field-border);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-field-bg);
   font-size: var(--fs-13);
   outline: none;
@@ -504,26 +510,31 @@ async function submit() {
 }
 .err {
   margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--c-danger-soft);
   font-size: var(--fs-12);
   color: var(--c-danger);
 }
 .note {
   margin: 2px 0 0;
   font-size: var(--fs-11);
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--c-text-tertiary);
 }
 .check {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: var(--fs-12);
   color: var(--c-text-secondary);
   cursor: pointer;
+  user-select: none;
 }
 .check input {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
   accent-color: var(--c-accent);
   cursor: pointer;
 }
@@ -531,16 +542,16 @@ async function submit() {
 /* 认证方式分段控件：与新建连接弹窗里的形态保持一致 */
 .seg {
   display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--r-sm);
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--r-md);
   background: var(--c-field-bg);
-  border: 1px solid var(--c-border-subtle);
+  border: 1px solid var(--c-field-border);
 }
 .seg button {
   flex: 1 1 0;
-  height: 24px;
-  border-radius: var(--r-xs);
+  height: 26px;
+  border-radius: var(--r-sm);
   font-size: var(--fs-12);
   color: var(--c-text-secondary);
   transition:
@@ -554,25 +565,30 @@ async function submit() {
 .seg button.on {
   background: var(--c-accent-soft);
   color: var(--c-accent);
+  font-weight: 500;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-accent) 22%, transparent);
 }
 .key-row {
   display: flex;
-  gap: 4px;
+  gap: 6px;
 }
 
 /* 连接途径：默认收起，展开后与其它字段同宽 */
 .adv {
-  border: 1px solid var(--c-border-subtle);
-  border-radius: var(--r-sm);
+  border: 1px solid var(--c-field-border);
+  border-radius: var(--r-md);
   background: var(--c-field-bg);
   padding: 0 10px;
+  transition: border-color var(--dur-fast);
+}
+.adv:hover {
+  border-color: var(--c-text-disabled);
 }
 .adv summary {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 34px;
   font-size: var(--fs-12);
   color: var(--c-text-secondary);
   cursor: pointer;
@@ -596,18 +612,18 @@ async function submit() {
 .adv-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 2px 0 10px;
+  gap: var(--s-3);
+  padding: 2px 0 12px;
 }
 .pick {
   flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--c-field-border);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-field-bg);
   color: var(--c-text-secondary);
   transition:
@@ -625,16 +641,21 @@ async function submit() {
   display: flex;
   justify-content: flex-end;
   gap: var(--s-2);
-  padding: 10px var(--pad-dialog-x);
+  padding: 12px var(--pad-dialog-x);
   border-top: 1px solid var(--c-border-subtle);
   background: var(--c-bg-subtle);
 }
 .btn-ghost,
 .btn-primary {
-  height: 28px;
-  padding: 0 var(--s-4);
-  border-radius: var(--r-sm);
-  font-size: var(--fs-12);
+  height: 32px;
+  min-width: 76px;
+  padding: 0 16px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-13);
+  transition:
+    background var(--dur-fast),
+    border-color var(--dur-fast),
+    color var(--dur-fast);
 }
 .btn-ghost {
   border: 1px solid var(--c-field-border);
