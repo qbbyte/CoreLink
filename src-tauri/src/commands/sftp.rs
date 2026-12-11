@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 
 use crate::adapters::tauri_sink::sink_of;
 use crate::error::AppResult;
-use crate::domain::ssh::sftp::{self, FileChunk, RemoteEntry, SftpStatus};
+use crate::domain::ssh::sftp::{self, FileChunk, RemoteAttrs, RemoteEntry, SftpStatus};
 use crate::domain::ssh::SshState;
 
 #[tauri::command]
@@ -48,6 +48,28 @@ pub async fn sftp_remove(
     dir: bool,
 ) -> AppResult<()> {
     sftp::remove(state.inner(), &id, path, dir).await
+}
+
+#[tauri::command]
+pub async fn sftp_attrs(
+    state: State<'_, SshState>,
+    id: String,
+    path: String,
+) -> AppResult<RemoteAttrs> {
+    sftp::attrs(state.inner(), &id, path).await
+}
+
+/// 权限 / 属主：传 `None` 的项不动，方便「只改权限」不触发服务端的改属主权限检查。
+#[tauri::command]
+pub async fn sftp_set_attrs(
+    state: State<'_, SshState>,
+    id: String,
+    path: String,
+    mode: Option<u32>,
+    uid: Option<u32>,
+    gid: Option<u32>,
+) -> AppResult<RemoteAttrs> {
+    sftp::set_attrs(state.inner(), &id, path, mode, uid, gid).await
 }
 
 /// 读取远端文本文件的一块用于预览（只读）。首块 `offset` 传 0，

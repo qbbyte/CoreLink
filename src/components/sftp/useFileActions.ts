@@ -39,6 +39,7 @@ export type ContextAction =
   | "copy"
   | "download"
   | "rename"
+  | "perm"
   | "delete";
 
 export function useFileActions() {
@@ -53,6 +54,9 @@ export function useFileActions() {
   const busy = ref(false);
 
   const ctx = ref<ContextMenuState | null>(null);
+
+  /** 权限对话框的目标项；null 表示没开 */
+  const permTarget = ref<RemoteEntry | null>(null);
 
   function selectRow(e: RemoteEntry) {
     store.sftp.selected = [e.path];
@@ -140,7 +144,7 @@ export function useFileActions() {
     ev.preventDefault();
     selectRow(e);
     const w = 196;
-    const h = 7 * 28 + 14;
+    const h = 8 * 28 + 14;
     ctx.value = {
       x: Math.min(ev.clientX, window.innerWidth - w - 8),
       y: Math.min(ev.clientY, window.innerHeight - h - 8),
@@ -173,6 +177,8 @@ export function useFileActions() {
       await doDownload();
     } else if (a === "rename") {
       startRename();
+    } else if (a === "perm") {
+      permTarget.value = e;
     } else if (a === "delete") {
       await doDelete();
     }
@@ -183,6 +189,7 @@ export function useFileActions() {
     editing,
     busy,
     ctx,
+    permTarget,
     selectRow,
     openDir,
     startMkdir,
@@ -199,3 +206,4 @@ export function useFileActions() {
     ctxAction,
   };
 }
+

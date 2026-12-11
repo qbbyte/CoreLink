@@ -2,7 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-import type { FileChunk, RemoteEntry, SftpStatus } from "../types";
+import type { FileChunk, RemoteAttrs, RemoteEntry, SftpStatus } from "../types";
 
 export const sftpStatus = (id: string) => invoke<SftpStatus>("sftp_status", { id });
 
@@ -58,3 +58,16 @@ export const sftpFetchForEdit = (id: string, path: string) =>
 /** 外部编辑器里的改动回传远端（临时文件 + 原子替换）。 */
 export const sftpPushFromEdit = (id: string, path: string, localPath: string) =>
   invoke<void>("sftp_push_from_edit", { id, path, localPath });
+
+/** 权限对话框用：读远端属性（mode 已去掉文件类型位，只留低 12 位）。 */
+export const sftpAttrs = (id: string, path: string) =>
+  invoke<RemoteAttrs>("sftp_attrs", { id, path });
+
+/** 改权限 / 属主，传 null 的项不动。返回改完后的回读属性。 */
+export const sftpSetAttrs = (
+  id: string,
+  path: string,
+  mode: number | null,
+  uid: number | null,
+  gid: number | null
+) => invoke<RemoteAttrs>("sftp_set_attrs", { id, path, mode, uid, gid });

@@ -7,7 +7,7 @@
  */
 
 import { computed, onMounted, ref } from "vue";
-import { Check, Copy, FileText, KeyRound, Trash2 } from "lucide-vue-next";
+import { Check, Copy, Download, FileKey2, FileText, KeyRound, Trash2, Upload } from "lucide-vue-next";
 import { clearAllCredentials, store } from "../../store";
 import { sessionsPath as sessionsPathApi } from "../../api/session";
 import { knownHostsPath } from "../../api/ssh";
@@ -101,5 +101,29 @@ async function clearCreds() {
     密码默认不落盘，每次连接时输入。勾选过「记住密码」的会话存放在系统凭据库
     （Windows 凭据管理器 / macOS 钥匙串 / Linux Secret Service），按当前登录用户加密，
     不写进应用自己的文件。
+  </p>
+
+  <div class="sec">会话包</div>
+  <div class="card">
+    <button class="srow" @click="store.ui.bundleOpen = 'export'">
+      <span class="sico">
+        <Download :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">导出会话包</span>
+      <span class="sval">加密成一个文件</span>
+    </button>
+    <button class="srow" @click="store.ui.bundleOpen = 'import'">
+      <span class="sico">
+        <Upload :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">导入会话包</span>
+      <span class="sval">已存在的会跳过</span>
+    </button>
+  </div>
+
+  <p class="note">
+    <FileKey2 :size="11" :stroke-width="1.6" class="note-ico" />
+    AES-256-GCM 加密，密钥由口令经 PBKDF2-SHA256（21 万轮）派生。分组结构原样保留，
+    可选连密码一起带走；口令丢了打不开，这是有意的。
   </p>
 </template>

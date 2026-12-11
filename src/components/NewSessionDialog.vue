@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, computed } from "vue";
-import { X, FolderOpen, ChevronRight } from "lucide-vue-next";
+import { X, FolderOpen, ChevronRight, Plus } from "lucide-vue-next";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   store,
@@ -13,6 +13,20 @@ import { errText } from "../utils/error";
 import { allGroupPaths, normalizeGroup } from "../utils/groups";
 
 type ProxyKind = "direct" | "socks5" | "jump";
+
+/** 跳板链里的一跳（表单态：密码只在内存里，保存时按勾选写凭据库） */
+interface HopDraft {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  keyPath: string;
+  savePassword: boolean;
+}
+
+function blankHop(): HopDraft {
+  return { host: "", port: 22, user: "root", password: "", keyPath: "", savePassword: false };
+}
 
 const form = ref({
   name: "",
@@ -27,9 +41,8 @@ const form = ref({
   proxyHost: "",
   proxyPort: 1080,
   proxyUser: "root",
-  proxyPassword: "",
-  proxyKeyPath: "",
-  proxySavePassword: false,
+  /** 跳板链：hops[0] 最外层，依次往里穿 */
+  hops: [blankHop()] as HopDraft[],
 });
 const err = ref("");
 const busy = ref(false);
@@ -45,34 +58,53 @@ function setProxyKind(kind: ProxyKind) {
   form.value.proxyPort = kind === "jump" ? 22 : 1080;
 }
 
+function addHop() {
+  form.value.hops.push(blankHop());
+}
+
+/** 只剩一跳时不给删：链是空的就没法连 */
+function removeHop(i: number) {
+  if (form.value.hops.length <= 1) return;
+  form.value.hops.splice(i, 1);
+}
+
 /** 选私钥文件：用系统文件选择器，避免手打路径出错 */
-async function pickKey(target: "host" | "proxy" = "host") {
+async function pickKey(target: "host" | "proxy" = "host", hopIndex = 0) {
   const picked = await open({
     multiple: false,
     directory: false,
     title: target === "proxy" ? "选择跳板机私钥" : "选择私钥文件",
   });
   if (typeof picked !== "string") return;
-  if (target === "proxy") form.value.proxyKeyPath = picked;
-  else form.value.keyPath = picked;
+  if (target === "proxy") {
+    form.value.hops[hopIndex].keyPath = picked;
+  } else {
+    form.value.keyPath = picked;
+  }
 }
 
-/** 存盘用的 proxy：不含密码，密码走系统凭据库 */
+/** 存盘用的 proxy：不含密码，密码走系统凭据库；一跳写成 jump，多跳写 chain */
 function buildProxy(): ProxyConfig | null {
   const kind = form.value.proxyKind;
   if (kind === "direct") return null;
-  const host = form.value.proxyHost.trim();
   if (kind === "socks5") {
-    return { kind: "socks5", host, port: Number(form.value.proxyPort) || 1080 };
+    return {
+      kind: "socks5",
+      host: form.value.proxyHost.trim(),
+      port: Number(form.value.proxyPort) || 1080,
+    };
   }
-  return {
-    kind: "jump",
-    host,
-    port: Number(form.value.proxyPort) || 22,
-    user: form.value.proxyUser.trim() || "root",
-    keyPath: form.value.proxyKeyPath.trim() || undefined,
-    savePassword: form.value.proxySavePassword,
-  };
+  const hops = form.value.hops
+    .map((h) => ({
+      host: h.host.trim(),
+      port: Number(h.port) || 22,
+      user: h.user.trim() || "root",
+      keyPath: h.keyPath.trim() || undefined,
+      savePassword: h.savePassword,
+    }))
+    .filter((h) => h.host);
+  if (!hops.length) return null;
+  return hops.length === 1 ? { kind: "jump", ...hops[0] } : { kind: "chain", hops };
 }
 
 const isEdit = computed(() => !!store.ui.editing);
@@ -97,14 +129,35 @@ watch(
         proxyHost: "",
         proxyPort: 1080,
         proxyUser: "root",
-        proxyPassword: "",
-        proxyKeyPath: "",
-        proxySavePassword: false,
+        hops: [blankHop()],
       };
       proxyOpen.value = false;
       return;
     }
     const proxy = e.proxy;
+    // 老数据只有 jump 的扁平字段，统一摊成 hops[0]
+    const hops: HopDraft[] =
+      proxy?.kind === "chain" && proxy.hops.length
+        ? proxy.hops.map((h) => ({
+            host: h.host,
+            port: h.port,
+            user: h.user,
+            password: "",
+            keyPath: h.keyPath ?? "",
+            savePassword: !!h.savePassword,
+          }))
+        : proxy?.kind === "jump"
+          ? [
+              {
+                host: proxy.host,
+                port: proxy.port,
+                user: proxy.user,
+                password: "",
+                keyPath: proxy.keyPath ?? "",
+                savePassword: !!proxy.savePassword,
+              },
+            ]
+          : [blankHop()];
     form.value = {
       name: e.name,
       group: e.group,
@@ -114,18 +167,11 @@ watch(
       savePassword: !!e.savePassword,
       authType: e.authType ?? "password",
       keyPath: e.keyPath ?? "",
-      proxyKind: proxy?.kind === "socks5" ? "socks5" : proxy?.kind === "jump" ? "jump" : "direct",
-      proxyHost: proxy && proxy.kind !== "direct" ? proxy.host : "",
-      proxyPort:
-        proxy?.kind === "socks5"
-          ? proxy.port
-          : proxy?.kind === "jump"
-            ? proxy.port
-            : 1080,
-      proxyUser: proxy?.kind === "jump" ? proxy.user : "root",
-      proxyPassword: "",
-      proxyKeyPath: proxy?.kind === "jump" ? proxy.keyPath ?? "" : "",
-      proxySavePassword: proxy?.kind === "jump" ? !!proxy.savePassword : false,
+      proxyKind: proxy?.kind === "socks5" ? "socks5" : proxy && proxy.kind !== "direct" ? "jump" : "direct",
+      proxyHost: proxy?.kind === "socks5" ? proxy.host : "",
+      proxyPort: proxy?.kind === "socks5" ? proxy.port : 1080,
+      proxyUser: "root",
+      hops,
     };
     proxyOpen.value = !!proxy && proxy.kind !== "direct";
   }
@@ -142,9 +188,12 @@ async function submit() {
     err.value = "私钥认证需要选择私钥文件";
     return;
   }
-  if (form.value.proxyKind !== "direct" && !form.value.proxyHost.trim()) {
-    err.value =
-      form.value.proxyKind === "socks5" ? "请填写 SOCKS5 代理地址" : "请填写跳板机地址";
+  if (form.value.proxyKind === "socks5" && !form.value.proxyHost.trim()) {
+    err.value = "请填写 SOCKS5 代理地址";
+    return;
+  }
+  if (form.value.proxyKind === "jump" && form.value.hops.some((h) => !h.host.trim())) {
+    err.value = "每一跳都要填地址";
     return;
   }
   busy.value = true;
@@ -164,15 +213,12 @@ async function submit() {
   };
   try {
     await upsertSession(payload);
-    // 跳板机密码不落 sessions.json，勾了记住就写进系统凭据库
-    if (
-      proxy?.kind === "jump" &&
-      form.value.proxySavePassword &&
-      form.value.proxyPassword
-    ) {
+    // 跳板密码不落 sessions.json，勾了记住就按每跳自己的 host/port/user 写进凭据库
+    for (const h of form.value.hops) {
+      if (form.value.proxyKind !== "jump" || !h.savePassword || !h.password) continue;
       await saveCredential(
-        { host: proxy.host, port: proxy.port, user: proxy.user },
-        form.value.proxyPassword
+        { host: h.host.trim(), port: Number(h.port) || 22, user: h.user.trim() || "root" },
+        h.password
       ).catch(() => {});
     }
   } catch (e) {
@@ -237,7 +283,9 @@ async function submit() {
                 ? "直连"
                 : form.proxyKind === "socks5"
                   ? "SOCKS5"
-                  : "跳板机"
+                  : form.hops.length > 1
+                    ? `跳板链 ${form.hops.length} 跳`
+                    : "跳板机"
             }}</span>
           </summary>
           <div class="adv-body">
@@ -262,12 +310,10 @@ async function submit() {
               </button>
             </div>
 
-            <template v-if="form.proxyKind !== 'direct'">
+            <template v-if="form.proxyKind === 'socks5'">
               <div class="row">
                 <label class="field grow">
-                  <span class="label">{{
-                    form.proxyKind === "socks5" ? "代理地址" : "跳板机地址"
-                  }}</span>
+                  <span class="label">代理地址</span>
                   <input
                     v-model="form.proxyHost"
                     class="input"
@@ -286,41 +332,78 @@ async function submit() {
               </div>
             </template>
 
+            <!-- 跳板链：列表从上到下就是从外到里，第一跳由本机直连 -->
             <template v-if="form.proxyKind === 'jump'">
-              <div class="row">
-                <label class="field grow">
-                  <span class="label">跳板机用户名</span>
-                  <input v-model="form.proxyUser" class="input" spellcheck="false" />
-                </label>
-                <label class="field grow">
-                  <span class="label">跳板机密码</span>
-                  <input
-                    v-model="form.proxyPassword"
-                    class="input"
-                    type="password"
-                    placeholder="私钥认证可留空"
-                    spellcheck="false"
-                  />
-                </label>
-              </div>
-              <label class="field">
-                <span class="label">跳板机私钥（填了就走公钥认证）</span>
-                <div class="key-row">
-                  <input
-                    v-model="form.proxyKeyPath"
-                    class="input"
-                    placeholder="C:\Users\you\.ssh\id_ed25519"
-                    spellcheck="false"
-                  />
-                  <button class="pick" title="选择跳板机私钥" @click="pickKey('proxy')">
-                    <FolderOpen :size="13" :stroke-width="1.5" />
+              <div v-for="(h, i) in form.hops" :key="i" class="hop">
+                <div class="hop-head">
+                  <span class="hop-idx">{{ i + 1 }}</span>
+                  <span class="hop-name">
+                    第 {{ i + 1 }} 跳
+                    <em>{{ i === 0 ? "本机直连" : `经由第 ${i} 跳转入` }}</em>
+                  </span>
+                  <button
+                    v-if="form.hops.length > 1"
+                    class="hop-del"
+                    title="删除这一跳"
+                    @click="removeHop(i)"
+                  >
+                    <X :size="12" :stroke-width="1.5" />
                   </button>
                 </div>
-              </label>
-              <label class="check">
-                <input v-model="form.proxySavePassword" type="checkbox" />
-                <span>记住跳板机密码（存入系统凭据库，不写进会话文件）</span>
-              </label>
+                <div class="row">
+                  <label class="field grow">
+                    <span class="label">地址</span>
+                    <input
+                      v-model="h.host"
+                      class="input"
+                      placeholder="10.0.0.9"
+                      spellcheck="false"
+                    />
+                  </label>
+                  <label class="field port">
+                    <span class="label">端口</span>
+                    <input v-model.number="h.port" class="input tabular" spellcheck="false" />
+                  </label>
+                </div>
+                <div class="row">
+                  <label class="field grow">
+                    <span class="label">用户名</span>
+                    <input v-model="h.user" class="input" spellcheck="false" />
+                  </label>
+                  <label class="field grow">
+                    <span class="label">密码</span>
+                    <input
+                      v-model="h.password"
+                      class="input"
+                      type="password"
+                      placeholder="私钥认证可留空"
+                      spellcheck="false"
+                    />
+                  </label>
+                </div>
+                <label class="field">
+                  <span class="label">私钥（填了就走公钥认证）</span>
+                  <div class="key-row">
+                    <input
+                      v-model="h.keyPath"
+                      class="input"
+                      placeholder="C:\Users\you\.ssh\id_ed25519"
+                      spellcheck="false"
+                    />
+                    <button class="pick" title="选择私钥" @click="pickKey('proxy', i)">
+                      <FolderOpen :size="13" :stroke-width="1.5" />
+                    </button>
+                  </div>
+                </label>
+                <label class="check">
+                  <input v-model="h.savePassword" type="checkbox" />
+                  <span>记住这一跳的密码（存入系统凭据库）</span>
+                </label>
+              </div>
+              <button class="hop-add" @click="addHop">
+                <Plus :size="12" :stroke-width="1.5" />
+                添加一跳
+              </button>
             </template>
 
             <p class="note">
@@ -328,7 +411,7 @@ async function submit() {
                 先连代理再由它连目标；只支持无认证的 SOCKS5。
               </template>
               <template v-else>
-                先登录跳板机，再从它连目标机；目标机的指纹仍按它自己的记录校验。
+                逐跳登录，每一跳都从上一条通道里连下一跳；每台机器的指纹各按自己的记录校验。
               </template>
             </p>
           </div>
@@ -623,6 +706,75 @@ async function submit() {
   gap: var(--s-3);
   padding: 2px 0 12px;
 }
+
+/* 跳板链：每一跳是一张浅底小卡，序号在左，路径一目了然 */
+.hop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: 8px 10px 10px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-md);
+  background: var(--c-bg-subtle);
+}
+.hop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hop-idx {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--c-on-accent);
+  background: var(--c-accent);
+}
+.hop-name {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--c-text-secondary);
+}
+.hop-name em {
+  margin-left: 6px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--c-text-tertiary);
+}
+.hop-del {
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.hop-del:hover {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+.hop-add {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--c-field-border);
+  border-radius: var(--r-md);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+.hop-add:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
 .pick {
   flex: 0 0 auto;
   width: 32px;
@@ -688,3 +840,4 @@ async function submit() {
   cursor: not-allowed;
 }
 </style>
+

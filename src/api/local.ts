@@ -14,3 +14,6 @@ export const localListDir = (path: string) =>
 /** 导出终端日志：路径来自系统保存对话框，必须是绝对路径。 */
 export const localWriteText = (path: string, text: string) =>
   invoke<void>("local_write_text", { path, text });
+
+/** 导入会话包：同样是绝对路径，最大 4 MB。 */
+export const localReadText = (path: string) => invoke<string>("local_read_text", { path });

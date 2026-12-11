@@ -31,6 +31,7 @@ import SftpEditRow from "./sftp/SftpEditRow.vue";
 import SftpEmptyState from "./sftp/SftpEmptyState.vue";
 import SftpFileList from "./sftp/SftpFileList.vue";
 import SftpPathBar from "./sftp/SftpPathBar.vue";
+import SftpPermDialog from "./sftp/SftpPermDialog.vue";
 import SftpPreviewDialog from "./sftp/SftpPreviewDialog.vue";
 import SftpToolbar from "./sftp/SftpToolbar.vue";
 import { useDragUpload } from "./sftp/useDragUpload";
@@ -68,6 +69,7 @@ const {
   editing,
   busy,
   ctx,
+  permTarget,
   startMkdir,
   startRename,
   cancelEdit,
@@ -209,7 +211,16 @@ const editState = computed(() => {
       @close="store.sftp.pendingUpload = null"
     />
 
+    <!-- 权限 / 属主：右键「权限与属主」打开 -->
+    <SftpPermDialog
+      :open="!!permTarget"
+      :path="permTarget?.path ?? ''"
+      :name="permTarget?.name ?? ''"
+      @close="permTarget = null"
+    />
+
     <!-- 文本预览：双击文件或右键「查看内容」打开，只读 -->
     <SftpPreviewDialog v-if="store.sftp.preview || store.sftp.previewLoading" />
   </aside>
 </template>
+

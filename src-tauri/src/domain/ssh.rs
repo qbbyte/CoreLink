@@ -204,6 +204,32 @@ pub enum ProxySpec {
         #[serde(default)]
         save_password: bool,
     },
+    /// 跳板链：`hops[0]` 是最外一层，依次往里穿，最后到目标。
+    /// 单跳也走这里；`Jump` 只为读老 `sessions.json` 保留。
+    Chain { hops: Vec<HopSpec> },
+}
+
+/// 链上的一跳，字段与单跳板机同构。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HopSpec {
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default = "default_user")]
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub key_path: Option<String>,
+    #[serde(default)]
+    pub key_passphrase: Option<String>,
+    #[serde(default)]
+    pub save_password: bool,
+}
+
+fn default_port() -> u16 {
+    22
 }
 
 fn default_user() -> String {
@@ -547,7 +573,115 @@ async fn open_any(
             .await
         }
         Some(ProxySpec::Jump { .. }) => open_via_jump(state, opts, outcome, remote).await,
+        Some(ProxySpec::Chain { hops }) => {
+            open_via_chain(state, opts, hops, outcome, remote).await
+        }
     }
+}
+
+/// 一跳的认证参数：沿用目标会话的用 agent 开关，其余取这一跳自己的。
+fn hop_opts(hop: &HopSpec, target: &ConnectOpts) -> ConnectOpts {
+    ConnectOpts {
+        host: hop.host.clone(),
+        port: hop.port,
+        user: hop.user.clone(),
+        password: hop.password.clone(),
+        key_path: hop.key_path.clone(),
+        key_passphrase: hop.key_passphrase.clone(),
+        accept_fingerprint: target.accept_fingerprint.clone(),
+        cols: target.cols,
+        rows: target.rows,
+        use_agent: target.use_agent,
+        proxy: None,
+    }
+}
+
+/// 主机密钥结果是一块共享的「最近一次握手结论」，换下一跳前清掉，
+/// 免得某一跳在密钥检查之前就失败时，把上一跳的结论当成自己的报出去。
+fn clear_outcome(outcome: &Arc<Mutex<Option<KeyOutcome>>>) {
+    if let Ok(mut guard) = outcome.lock() {
+        *guard = None;
+    }
+}
+
+/// 多跳链：从本机直连第一跳，之后每一跳都从上一条 SSH 通道里 `direct-tcpip` 出去。
+async fn open_via_chain(
+    state: &SshState,
+    opts: &ConnectOpts,
+    hops: &[HopSpec],
+    outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
+) -> AppResult<client::Handle<ClientHandler>> {
+    let Some((first, rest)) = hops.split_first() else {
+        return Err(AppError::other("跳板链是空的：至少需要一跳"));
+    };
+
+    clear_outcome(outcome);
+    let mut handle = open_direct(
+        state,
+        &first.host,
+        first.port,
+        opts.accept_fingerprint.clone(),
+        outcome,
+        remote,
+    )
+    .await?;
+    authenticate(&mut handle, &hop_opts(first, opts))
+        .await
+        .map_err(|e| AppError::other(format!("第一跳 {} 认证失败：{e}", hop_label(first))))?;
+
+    for (idx, hop) in rest.iter().enumerate() {
+        let channel = handle
+            .channel_open_direct_tcpip(hop.host.clone(), u32::from(hop.port), "127.0.0.1", 0)
+            .await
+            .map_err(|e| {
+                AppError::other(format!(
+                    "第 {} 跳无法连到 {}：{e}（检查上一跳能否访问该地址）",
+                    idx + 1,
+                    hop_label(hop)
+                ))
+            })?;
+        clear_outcome(outcome);
+        let mut next = open_via_stream(
+            state,
+            &hop.host,
+            hop.port,
+            opts.accept_fingerprint.clone(),
+            outcome,
+            remote,
+            channel.into_stream(),
+        )
+        .await?;
+        authenticate(&mut next, &hop_opts(hop, opts))
+            .await
+            .map_err(|e| AppError::other(format!("第 {} 跳 {} 认证失败：{e}", idx + 1, hop_label(hop))))?;
+        handle = next;
+    }
+
+    let channel = handle
+        .channel_open_direct_tcpip(opts.host.clone(), u32::from(opts.port), "127.0.0.1", 0)
+        .await
+        .map_err(|e| {
+            AppError::other(format!(
+                "最后一跳无法连到目标 {}:{}：{e}",
+                opts.host, opts.port
+            ))
+        })?;
+    clear_outcome(outcome);
+    open_via_stream(
+        state,
+        &opts.host,
+        opts.port,
+        opts.accept_fingerprint.clone(),
+        outcome,
+        remote,
+        channel.into_stream(),
+    )
+    .await
+}
+
+fn hop_label(hop: &HopSpec) -> String {
+    format!("{}@{}:{}", hop.user, hop.host, hop.port)
 }
 
 /// 跳板机：先按普通 SSH 登上去，再从它开一条 `direct-tcpip` 到目标，把通道当成 socket。
@@ -600,6 +734,7 @@ async fn open_via_jump(
         })?;
 
     // 通道自己持有发送端：跳板机句柄在这里 drop 掉，连接照样能用
+    clear_outcome(outcome);
     open_via_stream(
         state,
         &opts.host,
@@ -1046,4 +1181,62 @@ pub(crate) fn forget_host(
     let hostkey = known_hosts::host_key(host, port);
     known_hosts::remove(state.known_path(), &hostkey)
         .map_err(|e| AppError::other(format!("写入 known_hosts 失败：{e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chain_parses_camel_case_and_defaults_port() {
+        let json = r#"{"kind":"chain","hops":[
+            {"host":"bastion-1","port":22,"user":"ops","keyPath":"/k/id"},
+            {"host":"bastion-2","user":"root"}
+        ]}"#;
+        let spec: ProxySpec = serde_json::from_str(json).expect("chain 应能解析");
+        let ProxySpec::Chain { hops } = spec else {
+            panic!("应解析成 Chain");
+        };
+        assert_eq!(hops.len(), 2);
+        assert_eq!(hops[0].user, "ops");
+        assert_eq!(hops[0].key_path.as_deref(), Some("/k/id"));
+        assert_eq!(hops[1].port, 22, "缺省端口补 22");
+    }
+
+    #[test]
+    fn old_jump_variant_still_parses() {
+        let json = r#"{"kind":"jump","host":"bastion","port":2222,"user":"ops","password":"p"}"#;
+        let spec: ProxySpec = serde_json::from_str(json).expect("老配置仍要能读");
+        assert!(matches!(spec, ProxySpec::Jump { port: 2222, .. }));
+    }
+
+    #[test]
+    fn hop_opts_keeps_agent_switch_from_target() {
+        let hop = HopSpec {
+            host: "bastion".into(),
+            port: 22,
+            user: "ops".into(),
+            password: String::new(),
+            key_path: None,
+            key_passphrase: None,
+            save_password: false,
+        };
+        let target = ConnectOpts {
+            host: "10.0.0.9".into(),
+            port: 22,
+            user: "root".into(),
+            password: String::new(),
+            key_path: None,
+            key_passphrase: None,
+            use_agent: true,
+            accept_fingerprint: Some("SHA256:abc".into()),
+            cols: 120,
+            rows: 32,
+            proxy: None,
+        };
+        let o = hop_opts(&hop, &target);
+        assert!(o.use_agent);
+        assert_eq!(o.accept_fingerprint.as_deref(), Some("SHA256:abc"));
+        assert_eq!(o.host, "bastion");
+    }
 }

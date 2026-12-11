@@ -4,7 +4,7 @@
  * 坐标为视口坐标（已在父组件夹好边界），Teleport 到 body 以免被面板裁切。
  */
 
-import { Copy, Download, ExternalLink, Eye, PencilLine, SquareTerminal, Trash2 } from "lucide-vue-next";
+import { Copy, Download, ExternalLink, Eye, Lock, PencilLine, SquareTerminal, Trash2 } from "lucide-vue-next";
 import type { ContextAction, ContextMenuState } from "./useFileActions";
 
 const props = defineProps<{
@@ -71,6 +71,15 @@ const emit = defineEmits<{
           <PencilLine :size="12" :stroke-width="1.5" />
           <span>重命名</span>
         </button>
+        <button
+          class="ctx-i"
+          :disabled="!props.ready"
+          title="改权限位与属主（改属主需要 root / sudo）"
+          @click="emit('action', 'perm')"
+        >
+          <Lock :size="12" :stroke-width="1.5" />
+          <span>权限与属主</span>
+        </button>
         <button class="ctx-i danger" :disabled="!props.ready" @click="emit('action', 'delete')">
           <Trash2 :size="12" :stroke-width="1.5" />
           <span>删除</span>
@@ -79,3 +88,4 @@ const emit = defineEmits<{
     </div>
   </Teleport>
 </template>
+

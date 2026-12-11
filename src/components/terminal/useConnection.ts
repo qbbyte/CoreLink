@@ -166,6 +166,21 @@ export function useConnection(opts: {
     const base = opts.meta.value?.proxy;
     if (!base || base.kind === "direct") return base ?? null;
     if (base.kind === "socks5") return base;
+    if (base.kind === "chain") {
+      // 每一跳各按自己的 host/port/user 取一次密码，取不到就交后端报认证失败
+      const hops = await Promise.all(
+        base.hops.map(async (h) => {
+          if (h.password || h.keyPath) return h;
+          const saved = await loadCredential({
+            host: h.host,
+            port: h.port,
+            user: h.user,
+          }).catch(() => null);
+          return saved ? { ...h, password: saved } : h;
+        })
+      );
+      return { kind: "chain", hops };
+    }
     if (base.password || base.keyPath) return base;
     const saved = await loadCredential({
       host: base.host,

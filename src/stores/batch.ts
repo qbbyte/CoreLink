@@ -32,10 +32,25 @@ function blankResult(meta: SessionMeta): BatchResult {
   };
 }
 
-/** 跳板机密码不落盘，和终端连接时一样按三元组去系统凭据库补一次 */
+/** 跳板密码不落盘，和终端连接时一样按三元组去系统凭据库补一次 */
 async function resolveProxy(meta: SessionMeta): Promise<ProxyConfig | null> {
   const proxy = meta.proxy ?? null;
-  if (!proxy || proxy.kind !== "jump") return proxy;
+  if (!proxy) return null;
+  if (proxy.kind === "chain") {
+    const hops = await Promise.all(
+      proxy.hops.map(async (h) => {
+        if (h.password || h.keyPath) return h;
+        const saved = await loadCredential({
+          host: h.host,
+          port: h.port,
+          user: h.user,
+        }).catch(() => null);
+        return saved ? { ...h, password: saved } : h;
+      })
+    );
+    return { kind: "chain", hops };
+  }
+  if (proxy.kind !== "jump") return proxy;
   if (proxy.password || proxy.keyPath) return proxy;
   const saved = await loadCredential({
     host: proxy.host,

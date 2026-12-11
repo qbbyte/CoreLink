@@ -37,6 +37,7 @@ export type {
   DiskStat,
   ForwardKind,
   ForwardRule,
+  HopConfig,
   LocalFileInfo,
   PortEntry,
   PortList,

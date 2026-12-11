@@ -48,7 +48,8 @@ export interface SessionMeta {
  * 连接途径。
  *
  * - `socks5`：先连代理，再从代理里连目标；只支持无认证代理
- * - `jump`：先登跳板机，再从它 `direct-tcpip` 到目标；密码可存系统凭据库
+ * - `jump`：单跳板机（老数据仍用它），密码可存系统凭据库
+ * - `chain`：多跳跳板链，`hops[0]` 最外一层，依次往里穿
  */
 export type ProxyConfig =
   | { kind: "direct" }
@@ -66,7 +67,20 @@ export type ProxyConfig =
       password?: string;
       /** 是否把跳板机密码存入系统凭据库 */
       savePassword?: boolean;
-    };
+    }
+  | { kind: "chain"; hops: HopConfig[] };
+
+/** 跳板链的一跳，字段与单跳板机同构 */
+export interface HopConfig {
+  host: string;
+  port: number;
+  user: string;
+  keyPath?: string;
+  keyPassphrase?: string;
+  /** 只在连接时内存里带，不写进 sessions.json */
+  password?: string;
+  savePassword?: boolean;
+}
 
 /** `~/.ssh/config` 里的一个 Host 块，来自 `ssh_config_scan`。 */
 export interface SshHost {
@@ -145,6 +159,17 @@ export interface RemoteEntry {
   /** unix 秒，0 表示服务端未提供 */
   mtime: number;
   perm: string;
+}
+
+/** 远端属性快照（权限对话框）：mode 已去掉文件类型位，只留低 12 位 */
+export interface RemoteAttrs {
+  path: string;
+  mode: number;
+  uid: number;
+  gid: number;
+  user: string;
+  group: string;
+  dir: boolean;
 }
 
 /** 远端文本文件的一块内容：按 next 继续取，直到 eof */

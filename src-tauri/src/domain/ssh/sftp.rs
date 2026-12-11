@@ -259,6 +259,91 @@ pub(crate) async fn remove(
     }
 }
 
+// ---------------------------------------------------------------- 属性
+
+/// 权限对话框要用的属性快照。
+///
+/// `mode` 只取低 12 位（含 setuid / setgid / sticky）：服务器给的原始值可能带着
+/// 文件类型位（`0o100644`），直接回写会把类型位一起发过去。
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteAttrs {
+    path: String,
+    mode: u32,
+    uid: u32,
+    gid: u32,
+    /// 服务端愿意给的名字；没有就给空串，前端退回显示数字
+    user: String,
+    group: String,
+    dir: bool,
+}
+
+/// 只允许 0o0000–0o7777，别的都是调用方算错了
+fn checked_mode(mode: u32) -> AppResult<u32> {
+    if mode & !0o7777 != 0 {
+        return Err("权限位只能是 0–7777".into());
+    }
+    Ok(mode)
+}
+
+fn attrs_of(path: &str, meta: &russh_sftp::protocol::FileAttributes) -> RemoteAttrs {
+    RemoteAttrs {
+        path: path.to_string(),
+        mode: meta.permissions.unwrap_or(0o644) & 0o7777,
+        uid: meta.uid.unwrap_or(0),
+        gid: meta.gid.unwrap_or(0),
+        user: meta.user.clone().unwrap_or_default(),
+        group: meta.group.clone().unwrap_or_default(),
+        dir: meta.permissions.is_some_and(|m| m & 0o170_000 == 0o040_000),
+    }
+}
+
+pub(crate) async fn attrs(state: &SshState, id: &str, path: String) -> AppResult<RemoteAttrs> {
+    let sftp = session_of(state, id)?;
+    let meta = sftp
+        .symlink_metadata(&path)
+        .await
+        .map_err(|e| AppError::other(format!("读取属性失败：{e}")))?;
+    Ok(attrs_of(&path, &meta))
+}
+
+/// 改权限 / 属主。`None` 表示这一项不动 —— 只改权限时不该顺手把属主也发一遍，
+/// 有些服务端（以及非 root 用户）对「改属主」是直接拒绝的，连累整次修改失败。
+pub(crate) async fn set_attrs(
+    state: &SshState,
+    id: &str,
+    path: String,
+    mode: Option<u32>,
+    uid: Option<u32>,
+    gid: Option<u32>,
+) -> AppResult<RemoteAttrs> {
+    let sftp = session_of(state, id)?;
+    let mode = mode.map(checked_mode).transpose()?;
+    if mode.is_none() && uid.is_none() && gid.is_none() {
+        return Err("没有要修改的项".into());
+    }
+    let want = russh_sftp::protocol::FileAttributes {
+        size: None,
+        uid,
+        user: None,
+        gid,
+        group: None,
+        permissions: mode,
+        atime: None,
+        mtime: None,
+    };
+    sftp.set_metadata(&path, want).await.map_err(|e| {
+        AppError::other(format!(
+            "修改属性失败：{e}（改属主通常需要 root 或 sudo）"
+        ))
+    })?;
+    let meta = sftp
+        .symlink_metadata(&path)
+        .await
+        .map_err(|e| AppError::other(format!("修改后回读属性失败：{e}")))?;
+    Ok(attrs_of(&path, &meta))
+}
+
 // ---------------------------------------------------------------- 外部编辑器
 
 /// 编辑器场景的大小上限：都是些配置文件，真超过这个尺寸就该走下载而不是编辑。
@@ -1272,6 +1357,31 @@ mod tests {
         assert_eq!(perm_string(Some(0o755), true), "drwxr-xr-x");
         assert_eq!(perm_string(Some(0o644), false), "-rw-r--r--");
         assert_eq!(perm_string(None, true), "drwxr-xr-x");
+    }
+
+    #[test]
+    fn checked_mode_rejects_bits_above_7777() {
+        assert_eq!(checked_mode(0o644).unwrap(), 0o644);
+        assert_eq!(checked_mode(0o4755).unwrap(), 0o4755, "setuid 是允许的");
+        assert!(checked_mode(0o10_0644).is_err(), "文件类型位不能写进权限");
+    }
+
+    #[test]
+    fn attrs_of_strips_type_bits_and_reads_dir() {
+        let meta = russh_sftp::protocol::FileAttributes {
+            size: Some(12),
+            uid: Some(0),
+            user: Some("root".into()),
+            gid: Some(0),
+            group: Some("root".into()),
+            permissions: Some(0o040_755),
+            atime: None,
+            mtime: None,
+        };
+        let a = attrs_of("/tmp", &meta);
+        assert_eq!(a.mode, 0o755);
+        assert!(a.dir);
+        assert_eq!(a.user, "root");
     }
 
     #[test]

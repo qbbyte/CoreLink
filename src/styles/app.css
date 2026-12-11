@@ -41,6 +41,13 @@ input {
   color: inherit;
 }
 
+/* 桌面客户端不存在"点了没反应"这种误会空间：不可用的按钮必须看得出来，
+   否则用户会以为卡住而不是条件没满足（对话框里到处是 btn-primary:disabled）。 */
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* 键盘焦点：全站按钮/输入都是原生 outline:none 之后没有任何提示，
    Tab 走一遍根本看不出焦点在哪。只在键盘导航时出现，鼠标点击不闪框。 */
 :focus-visible {

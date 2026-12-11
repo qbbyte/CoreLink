@@ -17,3 +17,9 @@ pub fn local_list_dir(path: String) -> Result<Vec<LocalEntry>, String> {
 pub fn local_write_text(path: String, text: String) -> Result<(), String> {
     localfs::write_text(&path, &text)
 }
+
+/// 读本地文本（导入会话包）。同样只接受绝对路径。
+#[tauri::command]
+pub fn local_read_text(path: String) -> Result<String, String> {
+    localfs::read_text(&path)
+}

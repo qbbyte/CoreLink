@@ -18,11 +18,13 @@ import {
   sftpPushFromEdit,
   sftpReadText,
   sftpRemove,
+  sftpAttrs,
   sftpRename,
+  sftpSetAttrs,
   sftpStatus,
   sftpUpload,
 } from "../api/sftp";
-import type { RemoteEntry } from "../types";
+import type { RemoteAttrs, RemoteEntry } from "../types";
 import { b64ToBytes, makeDecoder } from "../utils/bytes";
 import { errText } from "../utils/error";
 import { store } from "./state";
@@ -384,4 +386,26 @@ export async function openInEditor(e: RemoteEntry) {
   } catch (err) {
     store.sftp.error = errText(err, "用编辑器打开失败");
   }
+}
+
+// ---------------------------------------------------------------- 权限 / 属主
+
+/** 打开权限对话框前先读一次真实属性：列表里的 perm 串没有 uid/gid */
+export async function fetchRemoteAttrs(path: string): Promise<RemoteAttrs> {
+  const id = store.conn.sessionId;
+  if (!id) throw new Error("尚未连接");
+  return sftpAttrs(id, path);
+}
+
+export async function applyRemoteAttrs(
+  path: string,
+  mode: number | null,
+  uid: number | null,
+  gid: number | null
+): Promise<RemoteAttrs> {
+  const id = store.conn.sessionId;
+  if (!id) throw new Error("尚未连接");
+  const next = await sftpSetAttrs(id, path, mode, uid, gid);
+  await refreshDir();
+  return next;
 }

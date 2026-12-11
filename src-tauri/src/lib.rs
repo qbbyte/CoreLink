@@ -42,6 +42,8 @@ pub fn run() {
             commands::sftp::sftp_mkdir,
             commands::sftp::sftp_rename,
             commands::sftp::sftp_remove,
+            commands::sftp::sftp_attrs,
+            commands::sftp::sftp_set_attrs,
             commands::sftp::sftp_read_text,
             commands::sftp::sftp_check_conflict,
             commands::sftp::sftp_fetch_for_edit,
@@ -60,6 +62,7 @@ pub fn run() {
             commands::local_fs::local_stat,
             commands::local_fs::local_list_dir,
             commands::local_fs::local_write_text,
+            commands::local_fs::local_read_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running CoreTerm");

@@ -4,6 +4,9 @@ use std::path::Path;
 /// 终端日志一次能导出多大。回滚缓冲通常只有几 MB，这里只是防手滑。
 const MAX_EXPORT_BYTES: usize = 32 * 1024 * 1024;
 
+/// 会话包（加密的 JSON）不该有这么大；超过基本是选错文件。
+const MAX_IMPORT_BYTES: u64 = 4 * 1024 * 1024;
+
 /// 拖入文件的本地信息：拖拽事件只给路径，大小和目录标记要在主进程问文件系统
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +105,27 @@ pub(crate) fn write_text(path: &str, text: &str) -> Result<(), String> {    if !
     std::fs::write(path, text).map_err(|e| format!("写入 {path} 失败：{e}"))
 }
 
+/// 读一段文本（导入会话包）。
+///
+/// 比 `write_text` 收得更紧：会话包是用户自己选的单个文件，超过 4 MB 基本是选错了，
+/// 与其把几十 MB 的日志读进内存再解密失败，不如直接说清楚。
+pub(crate) fn read_text(path: &str) -> Result<String, String> {
+    if !Path::new(path).is_absolute() {
+        return Err("导入路径必须是绝对路径".to_string());
+    }
+    let md = std::fs::metadata(path).map_err(|e| format!("打开 {path} 失败：{e}"))?;
+    if !md.is_file() {
+        return Err(format!("{path} 不是一个文件"));
+    }
+    if md.len() > MAX_IMPORT_BYTES {
+        return Err(format!(
+            "文件超过 {} MB，看起来不是会话包",
+            MAX_IMPORT_BYTES / 1024 / 1024
+        ));
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("读取 {path} 失败：{e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +149,19 @@ mod tests {
         assert_eq!(got[1].size, 1);
 
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn read_text_round_trip_and_guards() {
+        let base = std::env::temp_dir().join(format!("coreterm-read-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join("bundle.json");
+        std::fs::write(&file, "{\"a\":1}").unwrap();
+
+        assert_eq!(read_text(&file.to_string_lossy()).unwrap(), "{\"a\":1}");
+        assert!(read_text("relative.json").is_err());
+        assert!(read_text(&base.to_string_lossy()).is_err(), "目录不是文件");
+
+        std::fs::remove_dir_all(base).ok();
     }
 }

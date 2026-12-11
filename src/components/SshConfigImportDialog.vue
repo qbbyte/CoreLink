@@ -49,27 +49,33 @@ function toggleAll() {
 }
 
 /**
- * `ProxyJump` 解析成跳板机配置：`[user@]host[:port]`，多跳只取第一跳。
- * 跳板机密码不在这里填，连接时会去系统凭据库取，取不到就现场问。
+ * `ProxyJump` 解析成跳板配置：`[user@]host[:port]`，逗号分隔即多跳，顺序保持原样
+ * （最外层在前）。只给一跳时仍写成 `jump`，与老数据同形；多跳写 `chain`。
+ * 跳板密码不在这里填，连接时会去系统凭据库取，取不到就现场问。
  */
 function parseJump(raw: string): ProxyConfig | null {
-  const first = raw.split(",")[0]?.trim() ?? "";
-  if (!first) return null;
-  const at = first.lastIndexOf("@");
-  const user = at >= 0 ? first.slice(0, at) : "";
-  const rest = at >= 0 ? first.slice(at + 1) : first;
-  // 只按最后一个冒号切，避免把 IPv6 地址里的冒号当端口分隔
-  const colon = rest.lastIndexOf(":");
-  const host = colon > 0 ? rest.slice(0, colon) : rest;
-  const port = colon > 0 ? Number(rest.slice(colon + 1)) : 22;
-  if (!host) return null;
-  return {
-    kind: "jump",
-    host,
-    port: Number.isFinite(port) && port > 0 ? port : 22,
-    user: user || "root",
-    savePassword: false,
-  };
+  const hops = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((it) => {
+      const at = it.lastIndexOf("@");
+      const user = at >= 0 ? it.slice(0, at) : "";
+      const rest = at >= 0 ? it.slice(at + 1) : it;
+      // 只按最后一个冒号切，避免把 IPv6 地址里的冒号当端口分隔
+      const colon = rest.lastIndexOf(":");
+      const host = colon > 0 ? rest.slice(0, colon) : rest;
+      const port = colon > 0 ? Number(rest.slice(colon + 1)) : 22;
+      return {
+        host,
+        port: Number.isFinite(port) && port > 0 ? port : 22,
+        user: user || "root",
+        savePassword: false,
+      };
+    })
+    .filter((h) => h.host);
+  if (!hops.length) return null;
+  return hops.length === 1 ? { kind: "jump", ...hops[0] } : { kind: "chain", hops };
 }
 
 /** 重名时依次试 `名字 (2)`、`名字 (3)`…，不覆盖已有会话 */

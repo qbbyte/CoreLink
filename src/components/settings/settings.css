@@ -404,6 +404,10 @@
   line-height: 1.65;
   color: var(--c-text-tertiary);
 }
+.sd .note-ico {
+  margin-right: 4px;
+  vertical-align: -1px;
+}
 .sd .mono {
   font-family: var(--font-mono, ui-monospace, Consolas, monospace);
 }

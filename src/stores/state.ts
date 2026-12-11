@@ -162,6 +162,8 @@ export const store = reactive({
     newSessionOpen: false,
     /** 从 ~/.ssh/config 导入会话的弹窗 */
     sshImportOpen: false,
+    /** 会话包弹窗：null 关闭，否则是它的模式 */
+    bundleOpen: null as null | "export" | "import",
     editing: null as SessionMeta | null,
     settingsOpen: false,
     /**

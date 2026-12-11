@@ -7,6 +7,7 @@ import ToolPanel from "./components/ToolPanel.vue";
 import StatusBar from "./components/StatusBar.vue";
 import NewSessionDialog from "./components/NewSessionDialog.vue";
 import SshConfigImportDialog from "./components/SshConfigImportDialog.vue";
+import SessionBundleDialog from "./components/SessionBundleDialog.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import { store, loadSessions, initTransferEvents, initLogTailEvents, closeTab } from "./store";
 import { applyLayout, readLayout, useResizer } from "./composables/useResizer";
@@ -100,6 +101,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     </div>
     <NewSessionDialog />
     <SshConfigImportDialog />
+    <SessionBundleDialog />
     <SettingsDialog />
   </div>
 </template>
