@@ -13,8 +13,19 @@ use crate::error::AppResult;
 use serde::Serialize;
 
 /// 两次采样之间用 `@名字` 分段，与资源采样同一套做法：不依赖行号，也不要求远端有 `awk`。
+///
+/// `@rel` / `@mark` 是给没有 `os-release` 的老系统与极简系统兜底的：CentOS 6 只有
+/// `/etc/redhat-release`，Alpine 的老版本只有 `/etc/alpine-release`，scratch 之类
+/// 可能一个都没有（那就只能按内核名归到 `linux`）。
 const PROBE_CMD: &str = concat!(
     "echo '@osr'; cat /etc/os-release 2>/dev/null; ",
+    "echo '@rel'; ",
+    "cat /etc/redhat-release 2>/dev/null; ",
+    "cat /etc/centos-release 2>/dev/null; ",
+    "cat /etc/system-release 2>/dev/null; ",
+    "echo '@mark'; ",
+    "for f in /etc/alpine-release /etc/arch-release /etc/gentoo-release /etc/debian_version; ",
+    "do [ -e \"$f\" ] && echo \"$f\"; done; ",
     "echo '@uname'; uname -s 2>/dev/null; ",
     "echo '@end'"
 );
@@ -46,6 +57,8 @@ fn parse(text: &str) -> OsInfo {
     let mut like = String::new();
     let mut pretty = String::new();
     let mut uname = String::new();
+    let mut rel = String::new();
+    let mut marks: Vec<String> = Vec::new();
 
     for line in text.lines() {
         if let Some(key) = line.strip_prefix('@') {
@@ -66,8 +79,31 @@ fn parse(text: &str) -> OsInfo {
                 }
             }
             "uname" => uname = line.trim().to_string(),
+            "rel" => {
+                let t = line.trim();
+                // 三个文件可能同时存在（CentOS 的 centos-release 就是 redhat-release 的副本）
+                if !t.is_empty() && rel.is_empty() {
+                    rel = t.to_string();
+                }
+            }
+            "mark" => {
+                let t = line.trim();
+                if !t.is_empty() {
+                    marks.push(t.to_string());
+                }
+            }
             _ => {}
         }
+    }
+
+    // `os-release` 缺失时（老系统 / 极简系统）用标记文件与 release 文案兜底
+    if id.is_empty() {
+        if let Some(guess) = guess_distro(&rel, &marks) {
+            id = guess;
+        }
+    }
+    if pretty.is_empty() && !rel.is_empty() {
+        pretty.clone_from(&rel);
     }
 
     let family = family_of(&id, &like, &uname);
@@ -100,6 +136,48 @@ fn unquote(v: &str) -> String {
     let t = t.strip_suffix('"').unwrap_or(t);
     let t = t.strip_prefix('\'').unwrap_or(t);
     t.strip_suffix('\'').unwrap_or(t).trim().to_string()
+}
+
+/// `os-release` 缺失时的兜底：先看标记文件（Alpine / Arch / Gentoo / Debian 各有一个
+/// 只属于自己的小文件），再看 `*-release` 的文案。都对不上就返回 `None`，由调用方
+/// 退回内核名 —— 认错系统比不认更糟。
+fn guess_distro(rel: &str, marks: &[String]) -> Option<String> {
+    let has = |suffix: &str| marks.iter().any(|m| m.ends_with(suffix));
+    if has("alpine-release") {
+        return Some("alpine".into());
+    }
+    if has("arch-release") {
+        return Some("arch".into());
+    }
+    if has("gentoo-release") {
+        return Some("gentoo".into());
+    }
+    if has("debian_version") {
+        return Some("debian".into());
+    }
+
+    let text = rel.to_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    // 顺序有讲究：`almalinux` 里含 `alma`，`opensuse` 里含 `suse`
+    for (needle, distro) in [
+        ("centos", "centos"),
+        ("rocky", "rocky"),
+        ("almalinux", "almalinux"),
+        ("alma", "almalinux"),
+        ("fedora", "fedora"),
+        ("red hat", "rhel"),
+        ("oracle", "ol"),
+        ("amazon", "amzn"),
+        ("opensuse", "opensuse"),
+        ("suse", "suse"),
+    ] {
+        if text.contains(needle) {
+            return Some(distro.to_string());
+        }
+    }
+    None
 }
 
 /// 把 `ID` / `ID_LIKE` / `uname` 归纳成一族。顺序有讲究：先看精确的发行版，
@@ -211,6 +289,33 @@ Linux
         let text = "@osr\ncat: /etc/os-release: No such file or directory\n@uname\nLinux\n@end\n";
         let info = parse(text);
         assert_eq!(info.family, "linux");
+        assert_eq!(info.name, "Linux");
+    }
+
+    #[test]
+    fn old_centos_without_os_release_uses_release_text() {
+        // CentOS 6 之类只有 /etc/redhat-release，没装 os-release
+        let text = "@rel\nCentOS release 6.10 (Final)\n@mark\n/etc/redhat-release\n@uname\nLinux\n@end\n";
+        let info = parse(text);
+        assert_eq!(info.family, "redhat");
+        assert_eq!(info.distro, "centos");
+        assert_eq!(info.name, "CentOS release 6.10 (Final)");
+    }
+
+    #[test]
+    fn marker_file_identifies_distro_without_any_text() {
+        let text = "@mark\n/etc/alpine-release\n@uname\nLinux\n@end\n";
+        let info = parse(text);
+        assert_eq!(info.family, "alpine");
+        assert_eq!(info.distro, "alpine");
+    }
+
+    #[test]
+    fn bare_system_falls_back_to_kernel_name() {
+        // scratch / 纯 busybox：什么线索都没有，只按内核名归类
+        let info = parse("@mark\n@uname\nLinux\n@end\n");
+        assert_eq!(info.family, "linux");
+        assert_eq!(info.distro, "");
         assert_eq!(info.name, "Linux");
     }
 }

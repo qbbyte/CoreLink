@@ -38,7 +38,7 @@ MobaXterm 功能全但只跑在 Windows 且体积大，Tabby 是 Electron，Fina
 
 - 每个标签一份独立 xterm 实例与一条 SSH 会话，切标签只改可见性不重连；关标签必然 `ssh_disconnect`。
 - 输出经 **base64 + 流式 TextDecoder** 送到 xterm，跨包截断的多字节字符不乱码；优先 WebGL 渲染，不可用时自动回退。
-- **识别远端系统**：连上后读一次 `/etc/os-release` 与 `uname -s`，把发行版与版本存回会话，主机列表按系统显示官方彩色 logo（Ubuntu 橙圈、Debian 螺旋、Fedora 的 f、Rocky 的山、FreeBSD 的小恶魔…），断开与重启后依然在。失败不影响连接，可手动重跑识别。
+- **识别远端系统**：连上后读一次 `/etc/os-release` 与 `uname -s`（没有 `os-release` 的老系统接着看 `/etc/redhat-release`、`/etc/alpine-release` 等标记文件），把发行版与版本存回会话，主机列表按系统显示官方彩色 logo（Ubuntu 橙圈、Debian 螺旋、Fedora 的 f、Rocky 的山、FreeBSD 的小恶魔…），断开与重启后依然在。失败不影响连接，可手动重跑识别。
 - **分屏**：当前标签切成左右或上下两块，各跑一条独立连接，对照日志不用来回切。
 - **命令广播**：当前终端的输入同时发往其它已连接会话，一次性在几台机器上跑同一条命令；开启后顶部有红色提示条，只能手动关，且不持久化。
 - **快捷命令 + 最近历史**：常用命令存一条，点一下插到提示符（不自动回车）；历史按时间倒序，行首带空格的命令不记。
@@ -263,7 +263,7 @@ Rust 侧分层的关键约束：`domain/` 里不允许出现 `tauri::`，事件�
 
 clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D warnings`，警告直接算失败。
 
-- **Rust 侧 50 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写、`os-release` 解析与族归纳、日志尾读等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
+- **Rust 侧 53 项单测**：分段解析、目录遍历、编码探测、SOCKS5 握手、凭据读写、`os-release` 解析与族归纳、日志尾读等纯逻辑；领域层不出现 `tauri::`，因此能脱离窗口运行。
 - **前端 81 项单测**：大小 / 速度 / 时间格式化、错误文案兜底、base64 解码与非法编码回退、传输进度边界（0 字节、传完但对不齐、超量）、品牌色对比度校正、事件日志落盘的脏数据与上限。有业务价值的计算尽量留在 `utils/`，组件只做装配。
 
 ## 已知限制与路线图
@@ -273,7 +273,7 @@ clippy 在 `Cargo.toml` 的 `[lints]` 里开了 pedantic 全档，CI 再加 `-D 
 这些不是 bug，是这一版明确没做的取舍，遇到时不必再花时间排查：
 
 - **资源监控只支持 Linux**，非 Linux 明确显示「不支持」而不填零值。容器内读到的 `/proc/meminfo` 是宿主机视图，暂不做 cgroup 校正。
-- **主机图标靠 `os-release` 识别**：极简系统（scratch、纯 busybox 镜像）没有这个文件，会退回通用图标；`almalinux` / `openSUSE` / `NixOS` / `Gentoo` / `Manjaro` 目前用单色字形而非官方彩色 logo。
+- **主机图标靠 `os-release` + 标记文件识别**：两者都没有的极简系统（scratch、纯 busybox）只能按内核名归到通用 Linux 图标；`almalinux` / `openSUSE` / `Gentoo` / `Manjaro` 仍用单色字形 —— 不是漏做，是找不到能直接内联的官方彩色 SVG 原件（get-icon、dashboard-icons 里没有或只有「徽标 + 文字」的组合标，缩到 15px 只剩一团糊）。
 - **端口转发规则不随应用启动而启动** —— 没有连接就没有转发。
 - **`-R` 受服务端 `AllowTcpForwarding` 限制**：很多默认配置只允许 `-L`，报错会明确写出远端拒绝监听，不会假装成功。
 - **外部编辑器同时只跟踪一个文件**：再点一次会替换掉上一次的跟踪，不会并行回传两份。
