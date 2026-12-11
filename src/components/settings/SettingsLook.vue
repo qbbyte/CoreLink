@@ -58,11 +58,12 @@ function toggleTheme() {
         >
           <span
             class="sw"
-            :style="{ background: t.bg, borderColor: t.border }"
+            :style="{ '--sw-bg': t.bg, '--sw-bd': t.border, '--sw-ac': t.accent }"
+            aria-hidden="true"
           >
-            <i :style="{ background: t.accent }"></i>
+            <i></i>
           </span>
-          <span>{{ t.label }}</span>
+          <span class="tl">{{ t.label }}</span>
         </button>
       </div>
     </div>
@@ -154,51 +155,69 @@ function toggleTheme() {
 </template>
 
 <style scoped>
-/* 主题色卡：一个底色小方块 + 强调色点，选中的用强调色描边 */
+/* 主题色卡：底色小样 + 强调色点，选中的加一圈强调色环与浅色底 */
 .themes {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 8px;
+  margin-top: 10px;
 }
 .theme {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px 0 6px;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px 0 8px;
   border: 1px solid var(--c-border-subtle);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--c-bg-surface);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--c-text-secondary);
   transition:
     background var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease);
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
 }
 .theme:hover {
   background: var(--c-bg-hover);
+  border-color: var(--c-border-strong);
   color: var(--c-text-primary);
+}
+.theme:active {
+  background: var(--c-press);
 }
 .theme.on {
   border-color: var(--c-accent);
   background: var(--c-accent-soft);
   color: var(--c-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-accent) 22%, transparent);
 }
+.theme.on .tl {
+  font-weight: 500;
+}
+/* 小样：16px 的圆角方块，内嵌一个 6px 强调色圆点 */
 .sw {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border: 1px solid;
-  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  border: 1px solid var(--sw-bd);
+  border-radius: 5px;
+  background: var(--sw-bg);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 4%);
 }
 .sw i {
   display: block;
   width: 6px;
   height: 6px;
-  border-radius: 2px;
+  border-radius: 50%;
+  background: var(--sw-ac);
+}
+.theme.on .sw {
+  box-shadow:
+    inset 0 0 0 0.5px rgb(0 0 0 / 4%),
+    0 0 0 2px var(--c-bg-surface);
 }
 </style>

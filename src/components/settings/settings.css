@@ -153,6 +153,8 @@
   color: var(--c-text-tertiary);
 }
 .sd .card {
+  /* .main-body 是纵向 flex 滚动容器，卡片不能被压缩，否则内容会被 overflow 裁掉 */
+  flex: 0 0 auto;
   background: var(--c-bg-surface);
   border: 1px solid var(--c-border-subtle);
   border-radius: 10px;
