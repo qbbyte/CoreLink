@@ -8,12 +8,25 @@
 
 import { computed, onMounted, onUnmounted, watch } from "vue";
 
-import { fmtSpeed, startSampling, stopSampling, store } from "../../store";
+import { startSampling, stopSampling, store } from "../../store";
 import SysCards from "./SysCards.vue";
+import SysCores from "./SysCores.vue";
+import SysDisks from "./SysDisks.vue";
+import SysNet from "./SysNet.vue";
 
 const stats = computed(() => store.sys.stats);
 const error = computed(() => store.sys.error);
 const connected = computed(() => Boolean(store.conn.sessionId));
+
+const corePct = computed(() => stats.value?.corePct ?? []);
+const disks = computed(() => stats.value?.disks ?? []);
+/** 最忙的那个核心，写在区块标题右边，扫一眼就知道有没有单核打满 */
+const busiest = computed(() => {
+  const list = corePct.value;
+  if (!list.length) return null;
+  const max = Math.max(...list);
+  return { idx: list.indexOf(max), v: max };
+});
 
 const uptime = computed(() => {
   const s = stats.value?.uptimeSecs ?? 0;
@@ -47,6 +60,40 @@ watch(
     <template v-else>
       <SysCards :stats="stats" />
 
+      <section v-if="corePct.length" class="blk">
+        <header class="blk-head">
+          <span>各核心负载</span>
+          <span class="meta tabular">
+            {{ corePct.length }} 核
+            <template v-if="busiest">· 最忙 cpu{{ busiest.idx }} {{ Math.round(busiest.v) }}%</template>
+          </span>
+        </header>
+        <SysCores :pct="corePct" />
+      </section>
+
+      <section v-if="disks.length" class="blk">
+        <header class="blk-head">
+          <span>分区</span>
+          <span class="meta">{{ disks.length }} 个挂载点</span>
+        </header>
+        <SysDisks :disks="disks" />
+      </section>
+
+      <section class="blk">
+        <header class="blk-head">
+          <span>网络</span>
+          <span class="meta">近 2 分钟</span>
+        </header>
+        <SysNet
+          :rx="stats.netRx"
+          :tx="stats.netTx"
+          :rx-hist="store.sys.netRxHist"
+          :tx-hist="store.sys.netTxHist"
+          :rx-total="stats.netRxTotal"
+          :tx-total="stats.netTxTotal"
+        />
+      </section>
+
       <!-- 进程做成三列表格：名字一列，CPU 与内存各一列右对齐 -->
       <section class="proc">
         <header class="proc-head">
@@ -65,12 +112,10 @@ watch(
       </section>
 
       <div class="foot">
-        <span class="tabular">↓ {{ fmtSpeed(stats.netRx) }}</span>
-        <span class="tabular">↑ {{ fmtSpeed(stats.netTx) }}</span>
-        <span class="sep"></span>
         <span>运行 {{ uptime }}</span>
         <span class="grow"></span>
         <span v-if="error" class="bad" :title="error">采样失败</span>
+        <span v-else class="dim">每 2 秒采样</span>
       </div>
     </template>
   </div>
@@ -99,6 +144,39 @@ watch(
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
   white-space: nowrap;
+}
+
+/* ---------------- 区块（核心 / 分区 / 网络） ---------------- */
+.blk {
+  flex: 0 0 auto;
+  padding: 5px var(--s-2) 7px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-md);
+  background: var(--c-bg-surface);
+}
+
+.blk-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--c-border-subtle);
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+
+.blk-head .meta {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dim {
+  color: var(--c-text-tertiary);
 }
 
 /* ---------------- 进程表 ---------------- */

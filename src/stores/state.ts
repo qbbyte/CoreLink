@@ -128,6 +128,9 @@ export const store = reactive({
   sys: {
     stats: null as SysStats | null,
     error: "",
+    /** 网络历史（字节/秒），给面板画折线用；只留最近 60 次采样 ≈ 2 分钟 */
+    netRxHist: [] as number[],
+    netTxHist: [] as number[],
   },
 
   /** 端口占用。刷新节奏比资源慢，进面板拉一次、之后 10 秒一轮。 */

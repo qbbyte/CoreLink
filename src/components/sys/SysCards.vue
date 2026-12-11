@@ -50,6 +50,14 @@ const diskText = computed(() =>
   disk.value ? `${compact(disk.value.used)} / ${compact(disk.value.total)}` : "—"
 );
 const diskLabel = computed(() => (disk.value ? `磁盘 ${disk.value.mount}` : "磁盘"));
+/** 卡片放不下设备名与可用量，塞进 tooltip */
+const diskTip = computed(() =>
+  disk.value
+    ? `${disk.value.fs} → ${disk.value.mount}\n已用 ${compact(disk.value.used)} / ${compact(
+        disk.value.total
+      )}\n可用 ${compact(disk.value.avail)}`
+    : "磁盘"
+);
 </script>
 
 <template>
@@ -72,7 +80,12 @@ const diskLabel = computed(() => (disk.value ? `磁盘 ${disk.value.mount}` : "�
       <SysRing :pct="stats.cpuPct" :size="88" :width="9" />
     </article>
 
-    <article class="card" :title="`内存 ${memText}，${swapText}`">
+    <article
+      class="card"
+      :title="`内存 ${memText}，可用 ${compact(props.stats.memAvail)}，缓存 ${compact(
+        props.stats.memCached
+      )}，${swapText}`"
+    >
       <div class="info">
         <span class="label">内存</span>
         <strong class="big tabular">{{ memText }}</strong>
@@ -81,7 +94,7 @@ const diskLabel = computed(() => (disk.value ? `磁盘 ${disk.value.mount}` : "�
       <SysRing :pct="memPct" :size="88" :width="9" />
     </article>
 
-    <article class="card" :title="`${diskLabel} ${diskText}`">
+    <article class="card" :title="diskTip">
       <div class="info">
         <span class="label ellipsis">{{ diskLabel }}</span>
         <strong class="big tabular">{{ diskText }}</strong>
@@ -97,6 +110,8 @@ const diskLabel = computed(() => (disk.value ? `磁盘 ${disk.value.mount}` : "�
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--s-2);
+  /* 面板是纵向 flex，卡片区不能被压扁，否则窄宽换行后会压到下一个区块上 */
+  flex: 0 0 auto;
   min-height: 0;
 }
 

@@ -261,9 +261,12 @@ export interface ErrorPayload {
 
 /** 单个挂载点的占用，单位字节。 */
 export interface DiskStat {
+  /** 设备名，`/dev/sda1`、`overlay`、`/dev/mapper/vg-root` */
+  fs: string;
   mount: string;
   total: number;
   used: number;
+  avail: number;
 }
 
 /** 顶层进程；`cpu` / `mem` 是 `ps` 给的原值（百分比，一位小数）。 */
@@ -288,15 +291,24 @@ export interface SysStats {
   load: [number, number, number];
   /** CPU 占用百分比 0–100 */
   cpuPct: number;
+  /** 每个逻辑核心的占用百分比，下标即 cpu0、cpu1… */
+  corePct: number[];
   cores: number;
   memTotal: number;
   memUsed: number;
+  /** MemAvailable：应用还能拿到的量 */
+  memAvail: number;
+  /** page cache + buffers，可回收的那部分 */
+  memCached: number;
   swapTotal: number;
   swapUsed: number;
   disks: DiskStat[];
   /** 网卡收发速率，字节/秒；首次采样为 0 */
   netRx: number;
   netTx: number;
+  /** 开机以来累计收发字节数（不含回环） */
+  netRxTotal: number;
+  netTxTotal: number;
   procs: ProcStat[];
 }
 

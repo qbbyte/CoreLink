@@ -12,11 +12,25 @@ import { store } from "./state";
 /** 采样间隔：够看出抖动，又不至于让远端每秒跑一次 ps / df */
 const INTERVAL = 2000;
 
+/** 折线保留的点数：2 秒一个点，60 个正好 2 分钟 */
+const HIST = 60;
+
 let timer: number | null = null;
 /** 轮询开关，卸载时置 false 让链式循环自然结束 */
 let active = false;
 /** 上一次采样的会话 id，切标签时用来判断要不要先清空旧读数 */
 let lastId = "";
+
+/** 定长入队：超过 HIST 就丢掉最旧的 */
+function push(arr: number[], v: number): number[] {
+  const next = [...arr, v];
+  return next.length > HIST ? next.slice(next.length - HIST) : next;
+}
+
+function clearHist() {
+  store.sys.netRxHist = [];
+  store.sys.netTxHist = [];
+}
 
 async function sampleOnce() {
   const id = store.conn.sessionId;
@@ -25,6 +39,7 @@ async function sampleOnce() {
   if (id !== lastId) {
     store.sys.stats = null;
     store.sys.error = "";
+    clearHist();
     lastId = id;
   }
 
@@ -34,8 +49,13 @@ async function sampleOnce() {
   }
 
   try {
-    store.sys.stats = await sysmonSnapshot(id);
+    const s = await sysmonSnapshot(id);
+    store.sys.stats = s;
     store.sys.error = "";
+    if (s.supported) {
+      store.sys.netRxHist = push(store.sys.netRxHist, s.netRx);
+      store.sys.netTxHist = push(store.sys.netTxHist, s.netTx);
+    }
   } catch (e) {
     // 断线瞬间采样必然失败，保留上一次读数比清空更有用
     store.sys.error = e instanceof Error ? e.message : String(e);
@@ -69,6 +89,7 @@ export function clearSysStats() {
   lastId = "";
   store.sys.stats = null;
   store.sys.error = "";
+  clearHist();
 }
 
 /** 会话断开时清空并停轮询，状态栏的迷你指标随之消失。 */
