@@ -71,14 +71,14 @@ fn parse(text: &str) -> OsInfo {
     }
 
     let family = family_of(&id, &like, &uname);
-    let distro = if !id.is_empty() {
-        id.clone()
-    } else {
+    let distro = if id.is_empty() {
         match uname.as_str() {
             "Darwin" => "darwin".to_string(),
             "FreeBSD" | "OpenBSD" | "NetBSD" | "DragonFly" => "freebsd".to_string(),
             _ => String::new(),
         }
+    } else {
+        id.clone()
     };
     let name = if !pretty.is_empty() {
         pretty

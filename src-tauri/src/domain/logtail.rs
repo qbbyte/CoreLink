@@ -63,7 +63,7 @@ fn quote_arg(raw: &str) -> AppResult<String> {
     if text.len() > 512 {
         return Err("路径太长了".into());
     }
-    if text.chars().any(|c| c.is_control()) {
+    if text.chars().any(char::is_control) {
         return Err("路径里有不可见字符".into());
     }
     if text.starts_with('-') {
@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn 文件模式必须绝对路径并带_F() {
+    fn 文件模式必须绝对路径并带_f() {
         let cmd = build_command(TailMode::File, "/var/log/messages", 200).unwrap();
         assert_eq!(cmd, "tail -F -n 200 -- '/var/log/messages' 2>&1");
         assert!(build_command(TailMode::File, "messages", 200).is_err());
