@@ -158,6 +158,63 @@ export function writeOsBrand(on: boolean) {
   }
 }
 
+// ---------------------------------------------------------------- 事件日志
+
+const KEY_LOGS = "coreterm.logs";
+/** 与 `eventlog.MAX` 同一个数：落盘时再兜一次，防止手改过的存档撑爆 */
+export const LOG_LIMIT = 300;
+
+/**
+ * 事件日志的落盘格式。字段自己声明一遍而不是从 `stores/eventlog` 借类型 ——
+ * 那边要 import 本文件，反过来 import 就成了循环依赖。
+ */
+export interface PersistedLog {
+  id: number;
+  at: number;
+  level: "info" | "warn" | "error";
+  scope: string;
+  text: string;
+}
+
+/**
+ * 读事件日志。localStorage 是用户可编辑的，逐条校验类型，
+ * 坏掉的行丢掉而不是让整个日志面板打不开。
+ */
+export function readLogs(): PersistedLog[] {
+  try {
+    const raw = localStorage.getItem(KEY_LOGS);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const rows = parsed.flatMap((item): PersistedLog[] => {
+      if (typeof item !== "object" || item === null) return [];
+      const e = item as Partial<PersistedLog>;
+      if (typeof e.at !== "number" || typeof e.text !== "string") return [];
+      if (e.level !== "info" && e.level !== "warn" && e.level !== "error") return [];
+      return [
+        {
+          id: typeof e.id === "number" ? e.id : 0,
+          at: e.at,
+          level: e.level,
+          scope: typeof e.scope === "string" ? e.scope : "",
+          text: e.text,
+        },
+      ];
+    });
+    return rows.slice(-LOG_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function writeLogs(list: PersistedLog[]) {
+  try {
+    localStorage.setItem(KEY_LOGS, JSON.stringify(list.slice(-LOG_LIMIT)));
+  } catch {
+    // 配额满或被禁用：日志是旁路信息，写不进去不该影响主流程
+  }
+}
+
 // ---------------------------------------------------------------- 快捷命令
 
 const KEY_SNIPPETS = "coreterm.snippets";
