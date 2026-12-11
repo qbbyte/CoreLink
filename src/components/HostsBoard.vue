@@ -119,8 +119,8 @@ async function remove(s: SessionMeta) {
         class="brow"
         @click="openSession(s)"
       >
-        <span class="avatar" :style="{ background: `${tintOf(s)}1f`, color: tintOf(s) }">
-          <OsIcon :os="s.os" :name="s.osName" :size="13" />
+        <span class="avatar" :style="{ '--tint': tintOf(s), '--tint-soft': `${tintOf(s)}1f` }">
+          <OsIcon :os="s.os" :distro="s.osDistro" :name="s.osName" :size="15" />
         </span>
         <span class="cell-main">
           <b class="name ellipsis">{{ s.name }}</b>
@@ -316,6 +316,15 @@ async function remove(s: SessionMeta) {
   width: 28px;
   height: 28px;
   border-radius: var(--r-sm);
+  background: var(--tint-soft);
+  color: var(--tint);
+}
+
+/* 深色主题下按分组取的色（`#57606a` 这类）压在深底上会糊掉，
+   往文字色里掺一点抬亮，色相不变 */
+[data-theme="dark"] .avatar,
+[data-theme="night"] .avatar {
+  color: color-mix(in srgb, var(--tint) 72%, var(--c-text-primary));
 }
 
 .cell-main {

@@ -38,6 +38,8 @@ export interface SessionMeta {
    * `ubuntu | debian | redhat | arch | alpine | suse | macos | bsd | linux | unknown`
    */
   os?: string;
+  /** 远端系统的原始标识（`os-release` 的 `ID`，如 `rocky` / `opensuse-leap`），用于取品牌图标 */
+  osDistro?: string;
   /** 远端系统的完整名称，例如 `Ubuntu 24.04.1 LTS` */
   osName?: string;
 }

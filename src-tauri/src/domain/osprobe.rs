@@ -19,11 +19,13 @@ const PROBE_CMD: &str = concat!(
     "echo '@end'"
 );
 
-/// 识别结果。`family` 决定图标，`name` 原样展示（`Ubuntu 24.04.1 LTS`）。
+/// 识别结果。`family` 决定兜底图标族，`distro` 是 `os-release` 里的原始 `ID`
+/// （`centos` 与 `fedora` 同族但品牌图标不同），`name` 原样展示。
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct OsInfo {
     pub family: String,
+    pub distro: String,
     pub name: String,
 }
 
@@ -69,6 +71,15 @@ fn parse(text: &str) -> OsInfo {
     }
 
     let family = family_of(&id, &like, &uname);
+    let distro = if !id.is_empty() {
+        id.clone()
+    } else {
+        match uname.as_str() {
+            "Darwin" => "darwin".to_string(),
+            "FreeBSD" | "OpenBSD" | "NetBSD" | "DragonFly" => "freebsd".to_string(),
+            _ => String::new(),
+        }
+    };
     let name = if !pretty.is_empty() {
         pretty
     } else if !id.is_empty() {
@@ -79,7 +90,7 @@ fn parse(text: &str) -> OsInfo {
         String::new()
     };
 
-    OsInfo { family, name }
+    OsInfo { family, distro, name }
 }
 
 /// 去掉 `"…"` / `'…'` 包装；`os-release` 的引号是可选的。
@@ -150,7 +161,16 @@ Linux
     fn reads_pretty_name_and_family() {
         let info = parse(UBUNTU);
         assert_eq!(info.family, "ubuntu");
+        assert_eq!(info.distro, "ubuntu");
         assert_eq!(info.name, "Ubuntu 24.04.1 LTS");
+    }
+
+    #[test]
+    fn distro_keeps_raw_id_inside_one_family() {
+        // 同族不同品牌：图标按 distro 精确取，family 只做兜底
+        let info = parse("@osr\nID=rocky\nID_LIKE=\"rhel centos fedora\"\n@end\n");
+        assert_eq!(info.family, "redhat");
+        assert_eq!(info.distro, "rocky");
     }
 
     #[test]
@@ -179,8 +199,10 @@ Linux
     #[test]
     fn falls_back_to_uname() {
         assert_eq!(parse("@uname\nDarwin\n@end\n").family, "macos");
+        assert_eq!(parse("@uname\nDarwin\n@end\n").distro, "darwin");
         assert_eq!(parse("@uname\nFreeBSD\n@end\n").family, "bsd");
         assert_eq!(parse("").family, "unknown");
+        assert_eq!(parse("").distro, "");
     }
 
     #[test]

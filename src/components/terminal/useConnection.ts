@@ -253,7 +253,7 @@ export function useConnection(opts: {
         const sid = opts.sessionId.value;
         const meta = opts.meta.value ? { ...opts.meta.value } : undefined;
         void osProbe(sid)
-          .then((info) => rememberOs(meta, info.family, info.name))
+          .then((info) => rememberOs(meta, info))
           .catch(() => {});
       }
 

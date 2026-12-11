@@ -38,13 +38,22 @@ export async function upsertSession(meta: SessionMeta) {
  * 只在真的变了才落盘：每次连接都调一次，没必要为同一个值反复重写 `sessions.json`。
  * 不碰 `ui.newSessionOpen` / `ui.editing` —— 这条路径跟弹窗无关，不能顺手关掉别的东西。
  */
-export async function rememberOs(meta: SessionMeta | undefined, os: string, name: string) {
-  if (!meta || !os) return;
-  if (meta.os === os && meta.osName === name) return;
+export async function rememberOs(
+  meta: SessionMeta | undefined,
+  os: { family: string; distro: string; name: string }
+) {
+  if (!meta) return;
   const fresh = store.sessions.find((s) => s.id === meta.id);
   if (!fresh) return;
+  const name = os.name || fresh.osName || "";
+  if (fresh.os === os.family && fresh.osDistro === os.distro && fresh.osName === name) return;
   try {
-    store.sessions = await sessionUpsert({ ...fresh, os, osName: name || fresh.osName });
+    store.sessions = await sessionUpsert({
+      ...fresh,
+      os: os.family,
+      osDistro: os.distro,
+      osName: name,
+    });
   } catch {
     // 落盘失败只影响图标，不值得打断已经连上的会话
   }

@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 export interface OsInfo {
   /** 图标族：ubuntu | debian | redhat | arch | alpine | macos | bsd | linux | unknown */
   family: string;
+  /** 原始 ID（`os-release` 的 `ID`），用于取品牌图标 */
+  distro: string;
   /** 原样展示的系统名，例如 `Ubuntu 24.04.1 LTS` */
   name: string;
 }

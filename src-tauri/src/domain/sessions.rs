@@ -38,6 +38,9 @@ pub struct SessionMeta {
     /// 远端系统族。连上后探测一次写回，断开时列表也能显示对应系统图标。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<String>,
+    /// 远端系统的原始标识（`os-release` 的 `ID`，如 `rocky`），用于取品牌图标。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_distro: Option<String>,
     /// 远端系统全名（`Ubuntu 24.04.1 LTS`），用于悬浮提示。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_name: Option<String>,
