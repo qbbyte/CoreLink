@@ -1,12 +1,30 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Plus, X, Minus, Square } from "lucide-vue-next";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { Plus, X } from "lucide-vue-next";
 import { store, closeTab, selectTab } from "../store";
 
 // 在纯浏览器环境（如 vite 预览）下 window API 不存在，避免模块顶层崩溃
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const win = inTauri ? getCurrentWindow() : null;
+
+/**
+ * 最大化时按钮要变成「还原」，否则点了之后看不出状态，
+ * 也容易以为窗口没法还原。状态由 Rust 侧的 resize 事件回推，
+ * 拖边、双击标题栏、系统快捷键改窗口大小都能同步。
+ */
+const maximized = ref(false);
+let unlistenResize: UnlistenFn | null = null;
+
+onMounted(async () => {
+  if (!win) return;
+  maximized.value = await win.isMaximized();
+  unlistenResize = await win.onResized(async () => {
+    maximized.value = await win!.isMaximized();
+  });
+});
+onUnmounted(() => unlistenResize?.());
 
 function newSession() {
   store.ui.editing = null;
@@ -105,14 +123,28 @@ watch(
     <div class="spacer" data-tauri-drag-region></div>
 
     <div class="win-controls">
-      <button class="win-btn" title="最小化" @click="minimize">
-        <Minus :size="12" :stroke-width="1.5" />
+      <button class="win-btn" title="最小化" aria-label="最小化" @click="minimize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.6 5.05h6.8" /></svg>
       </button>
-      <button class="win-btn" title="最大化" @click="toggleMax">
-        <Square :size="10" :stroke-width="1.5" />
+      <button
+        class="win-btn"
+        :title="maximized ? '还原' : '最大化'"
+        :aria-label="maximized ? '还原' : '最大化'"
+        @click="toggleMax"
+      >
+        <!-- 还原态：两个错位的方框，和 Windows 的还原图标同一个读法 -->
+        <svg v-if="maximized" viewBox="0 0 10 10" aria-hidden="true">
+          <rect x="1.2" y="3.6" width="5.2" height="5.2" rx="1.1" />
+          <path d="M3.6 3.35V2.3a1.1 1.1 0 0 1 1.1-1.1h3a1.1 1.1 0 0 1 1.1 1.1v3a1.1 1.1 0 0 1-1.1 1.1H6.55" />
+        </svg>
+        <svg v-else viewBox="0 0 10 10" aria-hidden="true">
+          <rect x="1.6" y="1.6" width="6.8" height="6.8" rx="1.3" />
+        </svg>
       </button>
-      <button class="win-btn win-close" title="关闭" @click="closeWin">
-        <X :size="12" :stroke-width="1.5" />
+      <button class="win-btn win-close" title="关闭" aria-label="关闭" @click="closeWin">
+        <svg viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2.3 2.3l5.4 5.4M7.7 2.3l-5.4 5.4" />
+        </svg>
       </button>
     </div>
   </header>
@@ -247,26 +279,58 @@ watch(
   height: 100%;
 }
 
+/* 三个窗口按钮不再铺满整条标题栏：铺满时 hover 是一整块硬边色块，
+   贴着窗口角会顶掉圆角。改成一排圆角小胶囊，和标签页同一套语言。 */
 .win-controls {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: 2px;
   height: 100%;
+  padding-right: 6px;
   flex: 0 0 auto;
 }
+
 .win-btn {
-  width: 46px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--c-text-tertiary);
-  transition: background var(--dur-fast), color var(--dur-fast);
+  width: 36px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--c-text-secondary);
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
+
+/* 三个字形同一套描边：10×10 画布、1.1 线宽、圆头，
+   比图标库自带的 12px 细线在 40px 标题栏里更立得住 */
+.win-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .win-btn:hover {
-  background: var(--c-inlay);
+  background: var(--c-hover-weak);
   color: var(--c-text-primary);
 }
+.win-btn:active {
+  background: var(--c-inlay);
+}
+
+/* 关闭把红色收到胶囊里，比整格刷红干净，也不会压到窗口右上角。
+   底色用 `--c-danger-solid` 而不是 `--c-danger`：后者在深色主题里是亮红（`#f85149`），
+   压白字只有 2:1 对比度，白 X 会糊进红底 */
 .win-close:hover {
-  background: var(--c-danger);
+  background: var(--c-danger-solid);
   color: #fff;
+}
+.win-close:active {
+  background: color-mix(in srgb, var(--c-danger-solid) 86%, #000);
 }
 </style>
