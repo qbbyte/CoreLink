@@ -11,11 +11,19 @@ import type { Terminal } from "@xterm/xterm";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { errText } from "../../utils/error";
 
-export type MenuAction = "copy" | "paste" | "selectAll" | "clear" | "search";
+export type MenuAction =
+  | "copy"
+  | "paste"
+  | "selectAll"
+  | "clear"
+  | "search"
+  | "history"
+  | "snippets"
+  | "broadcast";
 
-/** 菜单宽高：宽度固定，高度按 5 项 × 28px + 上下 padding 估 */
+/** 菜单宽高：宽度固定，高度按 8 项 × 28px + 两条分隔线 + 上下 padding 估 */
 const MENU_WIDTH = 180;
-const MENU_HEIGHT = 5 * 28 + 10;
+const MENU_HEIGHT = 8 * 28 + 18;
 
 export function useTerminalMenu(opts: {
   term: ShallowRef<Terminal | null>;
@@ -59,7 +67,8 @@ export function useTerminalMenu(opts: {
     else if (action === "paste") void pasteFromClipboard();
     else if (action === "selectAll") opts.term.value?.selectAll();
     else if (action === "clear") opts.term.value?.clear();
-    else opts.openSearch();
+    else if (action === "search") opts.openSearch();
+    // snippets / broadcast 由调用方接管，这里不处理
     // 粘贴要把焦点留给后续的终端输入，其余动作都收回焦点
     if (action !== "paste") opts.term.value?.focus();
   }

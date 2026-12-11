@@ -25,14 +25,8 @@ const uptime = computed(() => {
   return `${m} 分`;
 });
 
-/** 只取前三，一行放得下；完整列表留给 title */
-const topText = computed(() => {
-  const list = stats.value?.procs ?? [];
-  return list
-    .slice(0, 3)
-    .map((p) => `${p.name} ${p.cpu.toFixed(1)}%`)
-    .join(" · ");
-});
+/** 进程表只取前三条：面板高度有限，完整列表留给 title */
+const procs = computed(() => (stats.value?.procs ?? []).slice(0, 3));
 
 onMounted(() => startSampling());
 onUnmounted(() => stopSampling());
@@ -53,15 +47,29 @@ watch(
     <template v-else>
       <SysCards :stats="stats" />
 
+      <!-- 进程做成三列表格：名字一列，CPU 与内存各一列右对齐 -->
+      <section class="proc">
+        <header class="proc-head">
+          <span>进程</span>
+          <span class="pnum">CPU</span>
+          <span class="pnum">内存</span>
+        </header>
+        <ul v-if="procs.length" class="proc-list">
+          <li v-for="p in procs" :key="p.pid" class="proc-row">
+            <span class="pname ellipsis" :title="`${p.name}（pid ${p.pid}）`">{{ p.name }}</span>
+            <span class="pnum tabular">{{ p.cpu.toFixed(1) }}%</span>
+            <span class="pnum tabular">{{ p.mem.toFixed(1) }}%</span>
+          </li>
+        </ul>
+        <p v-else class="proc-empty">无进程数据</p>
+      </section>
+
       <div class="foot">
-        <span class="mono ellipsis tops" :title="topText || '无进程数据'">
-          {{ topText || "无进程数据" }}
-        </span>
-        <span class="grow"></span>
         <span class="tabular">↓ {{ fmtSpeed(stats.netRx) }}</span>
         <span class="tabular">↑ {{ fmtSpeed(stats.netTx) }}</span>
         <span class="sep"></span>
         <span>运行 {{ uptime }}</span>
+        <span class="grow"></span>
         <span v-if="error" class="bad" :title="error">采样失败</span>
       </div>
     </template>
@@ -76,6 +84,10 @@ watch(
   min-height: 0;
   padding: var(--s-2) var(--pad-panel-x) var(--s-1);
   background: var(--c-bg-subtle);
+  /* 卡片按这一列的宽度重排，而不是按窗口宽度——同一套组件既可能在 320px
+     的右侧面板里，也可能在更宽的浮层里 */
+  container-type: inline-size;
+  overflow-y: auto;
 }
 
 .foot {
@@ -89,10 +101,62 @@ watch(
   white-space: nowrap;
 }
 
-/* 进程名可能很长，让它先被压缩，右边的网速与运行时长保持完整 */
-.tops {
+/* ---------------- 进程表 ---------------- */
+.proc {
+  flex: 0 0 auto;
+  padding: 6px var(--s-2) 4px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-md);
+  background: var(--c-bg-surface);
+}
+
+.proc-head,
+.proc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 52px;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.proc-head {
+  height: 20px;
+  font-size: 10px;
+  color: var(--c-text-tertiary);
+  border-bottom: 1px solid var(--c-border-subtle);
+  margin-bottom: 2px;
+}
+
+.proc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.proc-row {
+  height: var(--h-row-file);
+  font-size: var(--fs-12);
+}
+.proc-row:hover {
+  background: var(--c-bg-hover);
+}
+
+.pname {
   min-width: 0;
-  max-width: 46%;
+  color: var(--c-text-primary);
+}
+
+.pnum {
+  text-align: right;
+  font-size: var(--fs-11);
+  color: var(--c-text-secondary);
+}
+
+.proc-empty {
+  margin: 0;
+  padding: 8px 0;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  text-align: center;
 }
 
 .sep {

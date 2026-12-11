@@ -161,4 +161,42 @@ const diskLabel = computed(() => (disk.value ? `磁盘 ${disk.value.mount}` : "�
     letter-spacing: -0.01em;
   }
 }
+
+/* 中宽（面板 460–1000px 都会落进来）：四列会把「2.1GB / 3.7GB」挤成省略号，
+   改成 2×2，环缩到 60px 把宽度让给文字 */
+@container (max-width: 1000px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .card {
+    padding: 6px 10px;
+  }
+  .card :deep(svg) {
+    width: 60px;
+    height: 60px;
+    flex: 0 0 auto;
+  }
+  .big {
+    font-size: var(--fs-13);
+  }
+}
+
+/* 再窄就单列：两列也会把「8.6GB / 40.0GB」砍成省略号 */
+@container (max-width: 460px) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card {
+    padding: 6px var(--s-2);
+    gap: 6px;
+  }
+  .card :deep(svg) {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 auto;
+  }
+  .big {
+    font-size: var(--fs-13);
+  }
+}
 </style>

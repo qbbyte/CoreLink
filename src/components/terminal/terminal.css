@@ -26,10 +26,6 @@
   height: 12px;
   background: var(--c-border-subtle);
 }
-.pane .enc {
-  font-size: var(--fs-11);
-  color: var(--c-text-tertiary);
-}
 .pane .icon-btn {
   flex: 0 0 auto;
   width: 22px;
@@ -43,6 +39,10 @@
 .pane .icon-btn:hover:not(:disabled) {
   background: var(--c-bg-hover);
   color: var(--c-text-primary);
+}
+.pane .icon-btn.icon-on {
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
 }
 
 .pane .btn-tiny {
@@ -136,6 +136,15 @@
 .pane .f-pass {
   flex: 0 1 96px;
 }
+/* agent 认证没有输入框，用一个只读提示占住同样的位置 */
+.pane .f-agent {
+  flex: 1 1 130px;
+  display: flex;
+  align-items: center;
+  color: var(--c-text-tertiary);
+  font-size: var(--fs-12);
+  user-select: none;
+}
 .pane .at,
 .pane .colon {
   color: var(--c-text-tertiary);
@@ -191,6 +200,8 @@
 
 /* ---------------- 终端画布 ---------------- */
 .pane .term-host {
+  /* 联想尾巴按这个容器定位，坐标由 useTerminalSuggest 从 .xterm-screen 反算 */
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   padding: 8px 0 6px 12px;
@@ -227,6 +238,31 @@
 .pane.theme-dark .term-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
   background: rgba(214, 221, 230, 0.38);
   background-clip: content-box;
+}
+
+/* 联想候选的说明：贴右下角，绝对定位不参与布局（否则每次联想都会触发 fit 抖动） */
+.pane .suggest-note {
+  position: absolute;
+  right: 14px;
+  bottom: 4px;
+  z-index: 4;
+  max-width: 62%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-family: "Inter", "PingFang SC", system-ui, sans-serif;
+  font-size: 10.5px;
+  line-height: 14px;
+  letter-spacing: 0;
+  pointer-events: none;
+  color: rgba(28, 36, 48, 0.56);
+  background: rgba(253, 246, 227, 0.9);
+}
+.pane .suggest-note.is-dark {
+  color: rgba(214, 221, 230, 0.6);
+  background: rgba(15, 20, 25, 0.9);
 }
 
 /* ---------------- 拖文件到终端 ---------------- */
@@ -317,13 +353,13 @@
   position: fixed;
   width: 180px;
   padding: 4px;
-  background: var(--glass-bg-elevated);
+  background: var(--glass-specular), var(--glass-bg-elevated);
   -webkit-backdrop-filter: var(--glass-blur-strong);
   backdrop-filter: var(--glass-blur-strong);
   border-radius: var(--r-md);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 0 0 1px var(--glass-border),
+    0 0 0 1px var(--glass-rim),
     0 8px 24px rgba(28, 42, 66, 0.16);
 }
 .tctx .ctx-i {
@@ -353,6 +389,55 @@
   margin-left: auto;
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+}
+
+/* 菜单里的分组线：剪贴板/视图 与 工具 分开，七项不至于连成一坨 */
+.tctx .ctx-sep {
+  display: block;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--c-border-subtle);
+}
+
+/* ---------------- 分屏方向下拉 ---------------- */
+.pane .split-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+.pane .split-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+}
+.pane .split-pop {
+  position: absolute;
+  right: 0;
+  top: 24px;
+  z-index: 36;
+  min-width: 118px;
+  padding: 4px;
+  background: var(--glass-specular), var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-sm);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px var(--glass-rim),
+    0 8px 24px rgba(28, 42, 66, 0.16);
+}
+.pane .split-pop button {
+  display: block;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  text-align: left;
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+}
+.pane .split-pop button:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
 }
 
 /* ---------------- 空状态 ---------------- */
@@ -483,4 +568,23 @@
   padding: 10px var(--pad-dialog-x);
   border-top: 1px solid var(--c-border-subtle);
   background: var(--c-bg-subtle);
+}
+
+/* 命令广播提示条：红底，压在所有警告之上也不能忽略 */
+.pane .bcast-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 var(--pad-panel-x);
+  background: rgba(214, 92, 92, 0.14);
+  border-bottom: 1px solid rgba(214, 92, 92, 0.3);
+  color: var(--c-danger);
+  font-size: var(--fs-11);
+}
+.pane .bcast-off {
+  color: var(--c-danger);
+  font-size: var(--fs-11);
+  text-decoration: underline;
 }

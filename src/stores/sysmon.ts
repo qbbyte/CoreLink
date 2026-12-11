@@ -77,10 +77,10 @@ export function resetSysmon() {
   clearSysStats();
 }
 
-/** 打开抽屉并切到资源页，供状态栏点击入口复用。 */
+/** 展开右侧面板并切到监控页，供状态栏点击入口复用。 */
 export function openSysPanel() {
-  store.ui.drawerTab = "sys";
-  store.ui.drawerOpen = true;
+  store.ui.toolTab = "sys";
+  store.ui.toolOpen = true;
 }
 
 /** 百分比取整用于展示，避免 12.34% 这种噪声。 */

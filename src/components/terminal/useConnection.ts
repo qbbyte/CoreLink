@@ -19,11 +19,14 @@ import {
   clearTabSession,
   loadCredential,
   oneLineScript,
+  openBookmarkedForwards,
+  refreshForwards,
   resetSftp,
   resetSysmon,
   saveCredential,
   setTabSession,
   setTabStatus,
+  startForward,
   store,
   syncSftp,
 } from "../../store";
@@ -65,7 +68,7 @@ export function useConnection(opts: {
   tabId: string;
   active: () => boolean;
   form: Ref<ConnectForm>;
-  authType: ComputedRef<"password" | "key">;
+  authType: ComputedRef<"password" | "key" | "agent">;
   meta: ComputedRef<SessionMeta | undefined>;
   remember: Ref<boolean>;
   term: Ref<Terminal | null>;
@@ -207,13 +210,15 @@ export function useConnection(opts: {
 
     try {
       const proxy = await resolveProxy();
+      const useAgent = opts.authType.value === "agent";
       const res = await sshConnect({
         host: form.host,
         port: Number(form.port) || 22,
         user: form.user,
-        password: opts.authType.value === "key" ? "" : form.password,
+        password: opts.authType.value === "password" ? form.password : "",
         keyPath: opts.authType.value === "key" ? form.keyPath : null,
         keyPassphrase: opts.authType.value === "key" ? form.passphrase || null : null,
+        useAgent,
         acceptFingerprint: acceptFingerprint ?? null,
         cols: cols || undefined,
         rows: rows || undefined,
@@ -239,6 +244,21 @@ export function useConnection(opts: {
       }
 
       await initSessionEvents();
+
+      // 会话里存过转发规则就连上自动开：单条失败只跳过这一条，不打断终端
+      const plan = opts.meta.value?.forwards ?? [];
+      if (plan.length && opts.sessionId.value) {
+        for (const rule of plan) {
+          const { id: _drop, ...rest } = rule;
+          await startForward(rest, opts.sessionId.value || undefined).catch(() => {});
+        }
+        if (opts.active()) void refreshForwards();
+      }
+
+      // 全局收藏里勾了「连上就开」的规则同样补一遍：跨会话也能用同一条本地端口映射
+      if (opts.sessionId.value) {
+        await openBookmarkedForwards(opts.sessionId.value).catch(() => {});
+      }
 
       await nextTick();
       if (opts.active()) {

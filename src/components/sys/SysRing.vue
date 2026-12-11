@@ -26,7 +26,7 @@ const props = withDefaults(
     /** 不传则按 80 / 92 自动分档 */
     tone?: "ok" | "warn" | "danger";
   }>(),
-  { size: 84, width: 8 }
+  { size: 84, width: 7 }
 );
 
 const radius = computed(() => (props.size - props.width) / 2);
@@ -36,6 +36,13 @@ const clamped = computed(() =>
 );
 const offset = computed(() => circumference.value * (1 - clamped.value / 100));
 const display = computed(() => Math.round(clamped.value));
+/** 按位数收字号：一位数 22%、两位数 17.5%、三位数 14.5%，
+    否则「71%」这种两位数会把内径撑满，数字和进度弧粘在一起。
+    比例取的是"内径留白"而不是"塞满"：88px 环、线宽 9 时内径约 70px，
+    两位数 17.5% ≈ 15.4px，上下左右各留 10px 以上，数字才浮在环中央。 */
+const digits = computed(() =>
+  clamped.value >= 100 ? "digits-3" : clamped.value >= 10 ? "digits-2" : "digits-1"
+);
 
 const toneClass = computed(() => {
   // 阈值放宽到 80 / 92：磁盘常年 70%+，按 70 分档会让每台机器一上来就发黄
@@ -62,6 +69,7 @@ const toneClass = computed(() => {
       />
       <circle
         class="bar"
+        :class="{ full: clamped >= 100 }"
         :cx="size / 2"
         :cy="size / 2"
         :r="radius"
@@ -70,7 +78,7 @@ const toneClass = computed(() => {
         :stroke-dashoffset="offset"
       />
     </svg>
-    <span class="val tabular">
+    <span class="val tabular" :class="digits">
       <slot>{{ display }}</slot><i class="unit">%</i>
     </span>
   </div>
@@ -111,6 +119,11 @@ const toneClass = computed(() => {
     stroke var(--dur-base) var(--ease);
 }
 
+/* 满环时圆头会在 12 点叠出一个小疙瘩，收成平头 */
+.bar.full {
+  stroke-linecap: butt;
+}
+
 .tone-ok .bar {
   stroke: var(--c-success);
 }
@@ -138,18 +151,27 @@ const toneClass = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: calc(var(--ring-size, var(--ring-base)) * 0.3);
+  /* 下限是给窄窗 44px 环兜底的：等比缩到 44px 时 17.5% 只剩 7.7px，
+     再小就不是"留白"而是"看不清"了 */
+  font-size: max(11px, calc(var(--ring-size, var(--ring-base)) * 0.22));
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
+.val.digits-2 {
+  font-size: max(10px, calc(var(--ring-size, var(--ring-base)) * 0.175));
+}
+.val.digits-3 {
+  font-size: max(9px, calc(var(--ring-size, var(--ring-base)) * 0.145));
+}
+
 .unit {
   font-style: normal;
-  font-size: 0.52em;
+  font-size: 0.45em;
   margin-left: 1px;
   opacity: 0.6;
-  transform: translateY(-0.08em);
+  transform: translateY(-0.12em);
 }
 </style>

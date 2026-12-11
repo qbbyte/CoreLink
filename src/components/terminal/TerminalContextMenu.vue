@@ -2,7 +2,7 @@
 /**
  * 终端右键菜单。坐标是 fixed、相对视口，由父组件夹好边界再传进来。
  */
-import { ClipboardPaste, Copy, Eraser, Search } from "lucide-vue-next";
+import { ClipboardPaste, Copy, Eraser, History, Radio, Search, Zap } from "lucide-vue-next";
 import type { MenuAction } from "./useTerminalMenu";
 
 defineProps<{
@@ -38,6 +38,20 @@ const emit = defineEmits<{ close: []; action: [action: MenuAction] }>();
       <button class="ctx-i" @click="emit('action', 'clear')">
         <Eraser :size="12" :stroke-width="1.5" />
         <span>清屏</span>
+      </button>
+      <span class="ctx-sep"></span>
+      <button class="ctx-i" @click="emit('action', 'history')">
+        <History :size="12" :stroke-width="1.5" />
+        <span>命令历史</span>
+        <span class="ctx-k">Ctrl+Shift+H</span>
+      </button>
+      <button class="ctx-i" @click="emit('action', 'snippets')">
+        <Zap :size="12" :stroke-width="1.5" />
+        <span>快捷命令…</span>
+      </button>
+      <button class="ctx-i" :disabled="!connected" @click="emit('action', 'broadcast')">
+        <Radio :size="12" :stroke-width="1.5" />
+        <span>命令广播</span>
       </button>
     </div>
   </div>

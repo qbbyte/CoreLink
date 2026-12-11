@@ -11,33 +11,57 @@
  * term / fit / search / sessionId / errMsg 是多块共用的可变引用，统一由本组件持有，
  * 各 composable 只拿 ref，避免互相 import 形成环。
  */
-import { computed, ref, shallowRef, watch } from "vue";
-import { Moon, Sun } from "lucide-vue-next";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { Download, History as HistoryIcon, Moon, PanelsTopLeft, Search, Sun, X } from "lucide-vue-next";
+import { save } from "@tauri-apps/plugin-dialog";
 import type { SearchAddon } from "@xterm/addon-search";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import {
   type SessionMeta,
+  broadcastTargets,
   deleteCredential,
+  explain,
+  insertToTerminal,
   loadCredential,
   saveCredential,
   store,
   upsertSession,
 } from "../store";
 import { errText } from "../utils/error";
+import { localWriteText } from "../api/local";
+import { ptyInput } from "../api/ssh";
 import { type ConnectForm, useConnection } from "./terminal/useConnection";
 import { useTerminalDrop } from "./terminal/useTerminalDrop";
 import { useTerminalInstance } from "./terminal/useTerminalInstance";
-import { useTerminalMenu } from "./terminal/useTerminalMenu";
+import {
+  type MenuAction,
+  useTerminalMenu,
+} from "./terminal/useTerminalMenu";
 import { useTerminalSearch } from "./terminal/useTerminalSearch";
+import { useTerminalSuggest } from "./terminal/useTerminalSuggest";
 import TerminalConnectBar from "./terminal/TerminalConnectBar.vue";
 import TerminalContextMenu from "./terminal/TerminalContextMenu.vue";
 import TerminalDropHint from "./terminal/TerminalDropHint.vue";
 import TerminalEmptyState from "./terminal/TerminalEmptyState.vue";
 import TerminalFindBar from "./terminal/TerminalFindBar.vue";
+import TerminalSuggestGhost from "./terminal/TerminalSuggestGhost.vue";
+import TerminalHistPanel from "./terminal/TerminalHistoryPanel.vue";
 import HostKeyDialogs from "./terminal/HostKeyDialogs.vue";
+import SnippetsPanel from "./terminal/SnippetsPanel.vue";
 
-const props = defineProps<{ tabId: string; active: boolean }>();
+const props = defineProps<{
+  tabId: string;
+  active: boolean;
+  /** 用哪条会话配置；分屏块复用主标签的配置，默认与 tabId 相同 */
+  metaId?: string;
+  /** 是否是分屏出来的第二块（工具栏换一套按钮） */
+  split?: boolean;
+}>();
+const emit = defineEmits<{
+  (e: "split", dir: "row" | "col"): void;
+  (e: "closeSplit"): void;
+}>();
 
 const paneRef = ref<HTMLElement>();
 const hostRef = ref<HTMLDivElement>();
@@ -48,6 +72,8 @@ const search = shallowRef<SearchAddon | null>(null);
 /** 当前会话 id，空串表示未连接 */
 const sessionId = ref("");
 const errMsg = ref("");
+/** 命令历史条是否展开（Ctrl+Shift+H） */
+const histOpen = ref(false);
 
 const form = ref<ConnectForm>({
   host: "",
@@ -61,13 +87,15 @@ const form = ref<ConnectForm>({
 const remember = ref(false);
 
 const meta = computed<SessionMeta | undefined>(() =>
-  store.sessions.find((s) => s.id === props.tabId)
+  store.sessions.find((s) => s.id === (props.metaId ?? props.tabId))
 );
 
-/** 会话配的是私钥认证就切到私钥形态，否则走密码 */
-const authType = computed<"password" | "key">(() =>
-  meta.value?.authType === "key" ? "key" : "password"
-);
+/** 会话配的是私钥 / agent 就切到对应形态，否则走密码 */
+const authType = computed<"password" | "key" | "agent">(() => {
+  const t = meta.value?.authType;
+  if (t === "key" || t === "agent") return t;
+  return "password";
+});
 
 // 连接逻辑先建：它的 onBeforeUnmount 要早于终端 dispose 注册，
 // 这样销毁时还能先断开、再往画布写"连接已关闭"
@@ -106,6 +134,34 @@ const { menu, openMenu, menuAction, copySelection, pasteFromClipboard } = useTer
   openSearch,
 });
 
+// 联想要在终端实例之前建好：实例创建时会把 onLine / takeSuggestion 注册进按键回调
+const {
+  suffix,
+  left,
+  top,
+  cellH,
+  handleKeyLine,
+  refresh: refreshSuggest,
+  cycle: cycleSuggest,
+  count: suggestCount,
+  index: suggestIndex,
+  current: suggestCurrent,
+  take,
+  clear: clearSuggest,
+} = useTerminalSuggest({
+  hostRef,
+  term,
+  isActive: () => props.active,
+  sessionId: () => sessionId.value,
+});
+
+const suggestFont = computed(
+  () => `"${store.ui.termFont.family}",Consolas,ui-monospace,monospace`
+);
+
+/** 当前候选的说明：右下角淡字，只在联想出现时挂上去 */
+const suggestNote = computed(() => (suffix.value ? explain(suggestCurrent.value) : ""));
+
 const { isDark, toggleTheme, refit } = useTerminalInstance({
   hostRef,
   refs: { term, fit, search },
@@ -116,6 +172,14 @@ const { isDark, toggleTheme, refit } = useTerminalInstance({
   onOpenSearch: openSearch,
   onError: (msg) => {
     errMsg.value = msg;
+  },
+  onLine: handleKeyLine,
+  takeSuggestion: take,
+  cycleSuggestion: cycleSuggest,
+  onScroll: clearSuggest,
+  onRender: refreshSuggest,
+  onHistory: () => {
+    histOpen.value = !histOpen.value;
   },
 });
 
@@ -157,6 +221,121 @@ async function toggleRemember() {
   }
 }
 
+/** 正在导出日志：按钮转圈用 */
+const exporting = ref(false);
+
+/**
+ * 把回滚缓冲导出成纯文本。
+ *
+ * 不用序列化插件：导出的目的是"事后能搜、能贴进 issue"，ANSI 颜色只会变成噪声。
+ */
+async function exportLog() {
+  if (exporting.value) return;
+  const t = term.value;
+  if (!t) return;
+  errMsg.value = "";
+
+  const buf = t.buffer.active;
+  const lines: string[] = [];
+  for (let i = 0; i < buf.length; i += 1) {
+    const line = buf.getLine(i);
+    lines.push(line ? line.translateToString(true) : "");
+  }
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (!lines.length) {
+    errMsg.value = "终端里还没有内容可以导出";
+    return;
+  }
+
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace("T", "-")
+    .slice(0, 15);
+  exporting.value = true;
+  try {
+    const path = await save({
+      defaultPath: `coreterm-${stamp}.log`,
+      filters: [{ name: "日志", extensions: ["log", "txt"] }],
+    });
+    if (typeof path !== "string") return;
+    await localWriteText(path, `${lines.join("\n")}\n`);
+  } catch (e) {
+    errMsg.value = errText(e, "导出失败");
+  } finally {
+    exporting.value = false;
+  }
+}
+
+/** 分屏块之外，还能收到广播的连接数 */
+const broadcastCount = computed(() => broadcastTargets(sessionId.value).length);
+
+/** 分屏方向下拉：一个按钮收两种方向，工具栏留给真正高频的四项 */
+const splitMenu = ref(false);
+
+function doSplit(dir: "row" | "col") {
+  splitMenu.value = false;
+  emit("split", dir);
+}
+
+/** 右键菜单里属于面板级开关的两项，不经过 useTerminalMenu */
+function onMenuAction(action: MenuAction) {
+  if (action === "history") {
+    menu.value = null;
+    histOpen.value = !histOpen.value;
+    return;
+  }
+  if (action === "snippets") {
+    menu.value = null;
+    store.ui.snippetsOpen = !store.ui.snippetsOpen;
+    term.value?.focus();
+    return;
+  }
+  if (action === "broadcast") {
+    menu.value = null;
+    if (!broadcastCount.value) return;
+    store.ui.broadcast = !store.ui.broadcast;
+    term.value?.focus();
+    return;
+  }
+  menuAction(action);
+}
+
+/** 历史条：插入不执行 */
+function useHistory(cmd: string) {
+  histOpen.value = false;
+  insertToTerminal(cmd);
+  term.value?.focus();
+}
+
+/** 历史条：插入并回车。等插入落地再发回车，避免两条命令抢同一个通道 */
+async function runHistory(cmd: string) {
+  histOpen.value = false;
+  insertToTerminal(cmd);
+  await nextTick();
+  const id = sessionId.value;
+  if (id) ptyInput(id, "\r").catch(() => {});
+}
+
+/** 开关历史条：终端的按键回调只在终端有焦点时生效，所以再挂一个窗口级兜底 */
+function toggleHistory() {
+  histOpen.value = !histOpen.value;
+  if (!histOpen.value) term.value?.focus();
+}
+
+function onWindowKey(e: KeyboardEvent) {
+  if (!props.active) return;
+  if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.code !== "KeyH") return;
+  // 历史条自己的输入框里也允许用这个键收起，其余输入框不抢
+  const el = e.target as HTMLElement | null;
+  if (el && el.tagName === "INPUT" && !el.classList.contains("hist-input")) return;
+  e.preventDefault();
+  toggleHistory();
+}
+
+onMounted(() => window.addEventListener("keydown", onWindowKey, true));
+onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKey, true));
+
 // 切回该标签时容器才有真实尺寸，必须等 DOM 更新完再 fit
 watch(
   () => props.active,
@@ -171,10 +350,47 @@ watch(
 <template>
   <section ref="paneRef" class="pane" :class="{ 'theme-dark': isDark }">
     <div class="panel-toolbar">
-      <span class="panel-title">终端 · {{ meta?.name ?? "会话已删除" }}</span>
+      <span class="panel-title">
+        终端 · {{ meta?.name ?? "会话已删除" }}<span v-if="split" class="split-tag">分屏</span>
+      </span>
       <span class="sep"></span>
       <button class="btn-ghost btn-tiny" :disabled="!sessionId" @click="disconnect">断开</button>
       <span class="grow"></span>
+      <button
+        class="icon-btn"
+        :class="{ 'icon-on': histOpen }"
+        title="命令历史（Ctrl+Shift+H）"
+        @click="toggleHistory"
+      >
+        <HistoryIcon :size="13" :stroke-width="1.5" />
+      </button>
+      <button class="icon-btn" title="查找（Ctrl+F）" @click="openSearch">
+        <Search :size="13" :stroke-width="1.5" />
+      </button>
+      <button
+        class="icon-btn"
+        title="导出终端日志"
+        :disabled="!term || exporting"
+        @click="exportLog"
+      >
+        <Download :size="13" :stroke-width="1.5" />
+      </button>
+      <!-- 分屏收成一个按钮：点开再选方向，工具栏不用为两种方向各占一格 -->
+      <button v-if="split" class="icon-btn" title="关闭分屏" @click="emit('closeSplit')">
+        <X :size="13" :stroke-width="1.5" />
+      </button>
+      <div v-else class="split-wrap">
+        <button class="icon-btn" title="分屏" @click="splitMenu = !splitMenu">
+          <PanelsTopLeft :size="13" :stroke-width="1.5" />
+        </button>
+        <template v-if="splitMenu">
+          <div class="split-mask" @click="splitMenu = false"></div>
+          <div class="split-pop">
+            <button @click="doSplit('row')">左右分屏</button>
+            <button @click="doSplit('col')">上下分屏</button>
+          </div>
+        </template>
+      </div>
       <button
         class="icon-btn"
         :title="isDark ? '切换为浅色终端' : '切换为深色终端'"
@@ -182,8 +398,6 @@ watch(
       >
         <component :is="isDark ? Sun : Moon" :size="13" :stroke-width="1.5" />
       </button>
-      <span v-if="sessionId" class="enc">已连接</span>
-      <span v-else class="enc">{{ store.conn.encoding }}</span>
     </div>
 
     <TerminalConnectBar
@@ -201,6 +415,14 @@ watch(
       <button class="err-close" title="关闭" @click="errMsg = ''">×</button>
     </div>
 
+    <!-- 广播开着必须一眼能看见：这一条一旦忽略，命令会落到所有机器上 -->
+    <div v-if="store.ui.broadcast" class="bcast-bar">
+      <Radio :size="11" :stroke-width="2" />
+      <span>广播模式：输入同时发往另外 {{ broadcastCount }} 条连接，回车前确认目标</span>
+      <span class="grow"></span>
+      <button class="bcast-off" @click="store.ui.broadcast = false">关闭</button>
+    </div>
+
     <TerminalFindBar
       v-if="searchOpen"
       v-model="searchText"
@@ -209,7 +431,36 @@ watch(
       @close="closeSearch"
     />
 
-    <div ref="hostRef" class="term-host" @contextmenu="openMenu"></div>
+    <!-- 命令历史：贴着终端底部展开，选完就在当前提示符里改参数 -->
+    <TerminalHistPanel
+      v-if="histOpen"
+      @pick="useHistory"
+      @run="runHistory"
+      @close="histOpen = false"
+    />
+
+    <div ref="hostRef" class="term-host" @contextmenu="openMenu">
+      <!-- 联想尾巴：绝对定位叠在终端上，只在有建议时出现 -->
+      <TerminalSuggestGhost
+        v-if="suffix"
+        :left="left"
+        :top="top"
+        :height="cellH"
+        :text="suffix"
+        :font-family="suggestFont"
+        :font-size="store.ui.termFont.size"
+        :dark="isDark"
+        :count="suggestCount"
+        :index="suggestIndex"
+      />
+      <!-- 说明贴在右下角：绝对定位，不参与布局，不会让终端重新 fit -->
+      <span
+        v-if="suggestNote"
+        class="suggest-note"
+        :class="{ 'is-dark': isDark }"
+        >{{ suggestNote }}</span
+      >
+    </div>
 
     <!-- 拖文件到终端：松手把本地绝对路径粘到提示符后 -->
     <TerminalDropHint v-if="termHot" :top="hotBox.top" :height="hotBox.height" :count="hotCount" />
@@ -220,7 +471,7 @@ watch(
       :menu="menu"
       :connected="!!sessionId"
       @close="menu = null"
-      @action="menuAction"
+      @action="onMenuAction"
     />
 
     <!-- 空状态：本标签尚未连接 -->
@@ -235,5 +486,8 @@ watch(
       @dismiss-mismatch="mismatch = null"
       @forget="forgetAndRetry"
     />
+
+    <!-- 快捷命令面板：面板本身是全局单例，只由可见的那块终端渲染 -->
+    <SnippetsPanel v-if="active && store.ui.snippetsOpen" />
   </section>
 </template>

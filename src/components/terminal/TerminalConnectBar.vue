@@ -8,7 +8,7 @@ import type { ConnectForm } from "./useConnection";
 
 defineProps<{
   form: ConnectForm;
-  authType: "password" | "key";
+  authType: "password" | "key" | "agent";
   remember: boolean;
   busy: boolean;
   hidden: boolean;
@@ -46,7 +46,7 @@ const emit = defineEmits<{ connect: []; toggleRemember: [] }>();
         <KeyRound :size="13" :stroke-width="1.5" />
       </button>
     </template>
-    <template v-else>
+    <template v-else-if="authType === 'key'">
       <input v-model="form.keyPath" class="f f-key" placeholder="私钥路径" spellcheck="false" />
       <input
         v-model="form.passphrase"
@@ -56,6 +56,7 @@ const emit = defineEmits<{ connect: []; toggleRemember: [] }>();
         @keyup.enter="emit('connect')"
       />
     </template>
+    <span v-else class="f f-agent">使用系统 ssh-agent</span>
     <button class="btn-primary btn-tiny" :disabled="busy" @click="emit('connect')">
       {{ busy ? "连接中…" : "连接" }}
     </button>

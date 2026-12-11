@@ -16,7 +16,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ptyInput, ptyResize } from "../../api/ssh";
-import { setTermTheme, store } from "../../store";
+import { broadcastInput, createLineTracker, recordCommand, setTermTheme, store } from "../../store";
 
 /** 深色终端：深灰底而非纯黑，降低眩光；暖白前景避免冷白发刺 */
 const DARK_THEME = {
@@ -86,6 +86,21 @@ export function useTerminalInstance(opts: {
   onPaste: () => void;
   onOpenSearch: () => void;
   onError: (msg: string) => void;
+  /** 按键拼行的当前状态，交给联想逻辑判断要不要给建议 */
+  onLine?: (line: string, dirty: boolean) => void;
+  /**
+   * 按下 → 时先问一句有没有建议：返回非空表示已接受，这个键不能再发给 shell
+   * （行尾按 → 在 shell 里本来也不产生动作，接过来不会改变行为）
+   */
+  takeSuggestion?: () => string;
+  /** Ctrl+→：在几条候选里轮换，返回是否用掉了这个键 */
+  cycleSuggestion?: () => boolean;
+  /** 视口滚动时收起建议：灰字锚在光标格上，滚上去看历史时会悬在别人家命令后面 */
+  onScroll?: () => void;
+  /** 每次解析完一段输出：提示符重绘、换行都会改变光标位置，联想要跟着重算 */
+  onRender?: () => void;
+  /** Ctrl+Shift+H：开关命令历史条 */
+  onHistory?: () => void;
 }) {
   const { hostRef, refs } = opts;
 
@@ -156,6 +171,11 @@ export function useTerminalInstance(opts: {
       // 显卡/驱动不支持时保持 Canvas/DOM 渲染，不影响使用
     }
 
+    // 命令历史：把按键流拼回整行，只在按下回车且这一行确实是我们拼出来的才记。
+    // 方向键召回、Tab 补全、Ctrl 组合键都会让这一行作废，宁可漏记也不记错。
+    // 同一个拼行器顺带把"当前行"喂给联想逻辑，两件事共用一份状态，不会各算各的。
+    const tracker = createLineTracker(recordCommand, opts.onLine);
+
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== "keydown") return true;
       const ctrl = ev.ctrlKey || ev.metaKey;
@@ -177,6 +197,30 @@ export function useTerminalInstance(opts: {
         opts.onOpenSearch();
         return false;
       }
+      // Ctrl+Shift+H：命令历史。不用 Ctrl+R —— 那是 shell 自己的反向搜索
+      if (ctrl && ev.shiftKey && ev.code === "KeyH") {
+        opts.onHistory?.();
+        return false;
+      }
+      // Ctrl+→：有多个候选时轮换下一个（行尾 Ctrl+→ 在 shell 里是"下一个单词"，
+      // 只在确实有候选时才接管，否则原样放行）
+      if (ctrl && ev.key === "ArrowRight") {
+        if (opts.cycleSuggestion?.()) return false;
+      }
+      // →：行尾接受联想。没有建议就原样放行，交给 shell 处理光标
+      if (ev.key === "ArrowRight" && !ctrl && !ev.altKey && !ev.shiftKey) {
+        const tail = opts.takeSuggestion?.();
+        if (tail) {
+          const id = opts.getSessionId();
+          if (id) {
+            ptyInput(id, tail).catch(() => {});
+            if (store.ui.broadcast) broadcastInput(id, tail);
+            // 补上的部分自己也要进拼行器，否则下一次联想会以为还是半截
+            tracker.feed(tail);
+          }
+          return false;
+        }
+      }
       return true;
     });
 
@@ -184,6 +228,9 @@ export function useTerminalInstance(opts: {
       const id = opts.getSessionId();
       if (!id) return;
       ptyInput(id, data).catch(() => {});
+      // 广播：同一串输入再发给其它已连接的会话（含粘贴与输入法上屏）
+      if (store.ui.broadcast) broadcastInput(id, data);
+      tracker.feed(data);
     });
 
     term.onResize(({ cols, rows }) => {
@@ -191,6 +238,12 @@ export function useTerminalInstance(opts: {
       if (!id) return;
       ptyResize(id, cols, rows).catch(() => {});
     });
+
+    // 往上滚看历史时先收起建议；回到最新一行后再敲字会重新算一次
+    term.onScroll(() => opts.onScroll?.());
+
+    // 输出解析完（提示符落下来、行折行）都要重算一次，否则灰字会停在旧位置
+    term.onWriteParsed(() => opts.onRender?.());
 
     ro = new ResizeObserver(() => {
       // 隐藏的标签页尺寸为 0，跳过以免把终端压成 1 列
