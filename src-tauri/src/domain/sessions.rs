@@ -35,6 +35,12 @@ pub struct SessionMeta {
     /// 真正启动时后端会重新分配
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwards: Vec<ForwardRule>,
+    /// 远端系统族。连上后探测一次写回，断开时列表也能显示对应系统图标。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// 远端系统全名（`Ubuntu 24.04.1 LTS`），用于悬浮提示。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_name: Option<String>,
 }
 
 fn default_auth() -> String {

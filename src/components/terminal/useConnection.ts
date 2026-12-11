@@ -21,6 +21,7 @@ import {
   oneLineScript,
   openBookmarkedForwards,
   refreshForwards,
+  rememberOs,
   resetSftp,
   resetSysmon,
   saveCredential,
@@ -32,6 +33,7 @@ import {
 } from "../../store";
 import type { ErrorPayload, ProxyConfig } from "../../types";
 import { b64ToBytes } from "../../utils/bytes";
+import { osProbe } from "../../api/osprobe";
 import { forgetHost, ptyInput, sshConnect, sshDisconnect } from "../../api/ssh";
 
 export interface ConnectForm {
@@ -244,6 +246,16 @@ export function useConnection(opts: {
       }
 
       await initSessionEvents();
+
+      // 顺带认一下远端是什么系统：只跑一次、结果写回会话，失败完全不影响连接。
+      // 放在转发之前是因为它更快（一条 `cat`），早一点回填图标用户能立刻看到。
+      if (opts.sessionId.value) {
+        const sid = opts.sessionId.value;
+        const meta = opts.meta.value ? { ...opts.meta.value } : undefined;
+        void osProbe(sid)
+          .then((info) => rememberOs(meta, info.family, info.name))
+          .catch(() => {});
+      }
 
       // 会话里存过转发规则就连上自动开：单条失败只跳过这一条，不打断终端
       const plan = opts.meta.value?.forwards ?? [];

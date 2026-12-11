@@ -33,6 +33,13 @@ export interface SessionMeta {
   proxy?: ProxyConfig | null;
   /** 连接建立后自动开启的转发规则（`-L` / `-D` / `-R`） */
   forwards?: ForwardRule[];
+  /**
+   * 远端系统族（连上后探测一次写入，用于列表图标）。
+   * `ubuntu | debian | redhat | arch | alpine | suse | macos | bsd | linux | unknown`
+   */
+  os?: string;
+  /** 远端系统的完整名称，例如 `Ubuntu 24.04.1 LTS` */
+  osName?: string;
 }
 
 /**

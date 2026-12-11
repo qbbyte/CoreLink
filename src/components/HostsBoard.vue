@@ -7,8 +7,9 @@
  */
 
 import { computed, ref } from "vue";
-import { Pencil, Plus, Server, Trash2, FileDown, Search } from "lucide-vue-next";
+import { Pencil, Plus, Trash2, FileDown, Search } from "lucide-vue-next";
 
+import OsIcon from "./common/OsIcon.vue";
 import { deleteSession, openSession, store } from "../store";
 import type { SessionMeta } from "../types";
 
@@ -119,11 +120,13 @@ async function remove(s: SessionMeta) {
         @click="openSession(s)"
       >
         <span class="avatar" :style="{ background: `${tintOf(s)}1f`, color: tintOf(s) }">
-          <Server :size="14" :stroke-width="1.5" />
+          <OsIcon :os="s.os" :name="s.osName" :size="13" />
         </span>
         <span class="cell-main">
           <b class="name ellipsis">{{ s.name }}</b>
-          <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
+          <span class="sub ellipsis">
+            {{ s.user }}@{{ s.host }}<template v-if="s.osName"> · {{ s.osName }}</template>
+          </span>
         </span>
         <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
         <span class="cell-group">
@@ -329,6 +332,7 @@ async function remove(s: SessionMeta) {
 .sub {
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+  white-space: nowrap;
 }
 
 .cell-addr {

@@ -15,6 +15,7 @@ pub mod batch;
 pub mod host;
 pub mod local_fs;
 pub mod logtail;
+pub mod osprobe;
 pub mod ports;
 pub mod session;
 pub mod sftp;

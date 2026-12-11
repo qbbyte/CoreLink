@@ -56,6 +56,10 @@ pub const SYSMON_TIMEOUT: Duration = Duration::from_secs(6);
 /// 端口扫描的超时。`ss -p` 要遍历 `/proc/*/fd`，机器忙时比采样慢一些。
 pub const PORT_SCAN_TIMEOUT: Duration = Duration::from_secs(6);
 
+/// 系统识别（读 `/etc/os-release` + `uname -s`）的超时。只跑一次、输出几十字节，
+/// 但要在连上后的主流程里同步等结果，所以给得比采样更紧。
+pub const OS_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
+
 /// 单次 `exec` 收集输出的上限。采样与端口扫描都只是几十 KB，
 /// 设个硬上限是为了防止远端命令写错把内存吃满。
 pub const MAX_EXEC_BYTES: usize = 512 * 1024;
