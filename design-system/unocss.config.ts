@@ -85,11 +85,13 @@ export default defineConfig({
 
     /* 控件 */
     btn: "h-30px px-3 inline-flex items-center justify-center gap-1.5 rounded-sm text-13 transition-colors duration-120",
-    "btn-primary": "btn bg-accent text-text-inverse hover:bg-accent-hover active:bg-accent-active",
-    "btn-ghost": "btn bg-transparent ring-1 ring-line-strong hover:bg-bg-hover",
+    /* 颜色一律走 CSS 变量：写死 #2f6bff / #fff 会在深色主题下变成浅底白字，
+       ring 也会留下一圈与主题无关的亮描边 */
+    "btn-primary":
+      "btn bg-[var(--c-accent)] text-[var(--c-on-accent)] hover:bg-[var(--c-accent-hover)] active:bg-[var(--c-accent-active)]",
+    "btn-ghost":
+      "btn bg-transparent ring-1 ring-[var(--c-field-border)] text-[var(--c-text-secondary)] hover:bg-[var(--c-bg-hover)] hover:text-[var(--c-text-primary)]",
     "btn-danger": "btn bg-transparent text-danger ring-1 ring-danger/40 hover:bg-danger-soft",
-    input:
-      "h-32px w-full px-2.5 rounded-sm bg-bg-subtle ring-1 ring-line-strong text-13 placeholder:text-text-tertiary focus:outline-none focus:ring-accent",
     tag: "h-20px px-1.5 inline-flex items-center rounded-xs text-11",
     "tag-success": "tag bg-success-soft text-success",
     "tag-warning": "tag bg-warning-soft text-warning",

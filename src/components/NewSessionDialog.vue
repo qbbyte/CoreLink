@@ -403,8 +403,8 @@ async function submit() {
   align-items: center;
   justify-content: center;
   background: var(--c-overlay);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   z-index: 100;
 }
 
@@ -480,16 +480,27 @@ async function submit() {
   height: 30px;
   width: 100%;
   padding: 0 var(--s-2);
-  border: 1px solid var(--c-border-strong);
+  border: 1px solid var(--c-field-border);
   border-radius: var(--r-sm);
-  background: var(--c-bg-subtle);
+  background: var(--c-field-bg);
   font-size: var(--fs-13);
   outline: none;
-  transition: border-color var(--dur-fast), background var(--dur-fast);
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast),
+    box-shadow var(--dur-fast);
+}
+.input::placeholder {
+  color: var(--c-text-tertiary);
+  opacity: 0.75;
+}
+.input:hover {
+  border-color: var(--c-text-disabled);
 }
 .input:focus {
   border-color: var(--c-accent);
-  background: var(--c-bg-surface);
+  background: var(--c-field-bg-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-accent) 16%, transparent);
 }
 .err {
   margin: 0;
@@ -523,7 +534,7 @@ async function submit() {
   gap: 2px;
   padding: 2px;
   border-radius: var(--r-sm);
-  background: var(--c-bg-subtle);
+  background: var(--c-field-bg);
   border: 1px solid var(--c-border-subtle);
 }
 .seg button {
@@ -532,11 +543,18 @@ async function submit() {
   border-radius: var(--r-xs);
   font-size: var(--fs-12);
   color: var(--c-text-secondary);
+  transition:
+    background var(--dur-fast),
+    color var(--dur-fast);
 }
+.seg button:hover {
+  color: var(--c-text-primary);
+}
+/* 选中态用强调色淡底 + 强调色字：深色主题下比"白底+投影"更清楚，也不抢输入框的注意力 */
 .seg button.on {
-  background: var(--c-bg-surface);
+  background: var(--c-accent-soft);
   color: var(--c-accent);
-  box-shadow: var(--shadow-card);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-accent) 22%, transparent);
 }
 .key-row {
   display: flex;
@@ -547,7 +565,7 @@ async function submit() {
 .adv {
   border: 1px solid var(--c-border-subtle);
   border-radius: var(--r-sm);
-  background: var(--c-bg-subtle);
+  background: var(--c-field-bg);
   padding: 0 10px;
 }
 .adv summary {
@@ -588,9 +606,14 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--c-border-strong);
+  border: 1px solid var(--c-field-border);
   border-radius: var(--r-sm);
+  background: var(--c-field-bg);
   color: var(--c-text-secondary);
+  transition:
+    border-color var(--dur-fast),
+    color var(--dur-fast),
+    background var(--dur-fast);
 }
 .pick:hover {
   border-color: var(--c-accent);
@@ -614,7 +637,7 @@ async function submit() {
   font-size: var(--fs-12);
 }
 .btn-ghost {
-  border: 1px solid var(--c-border-strong);
+  border: 1px solid var(--c-field-border);
   color: var(--c-text-secondary);
   background: transparent;
 }
@@ -624,7 +647,9 @@ async function submit() {
 }
 .btn-primary {
   background: var(--c-accent);
-  color: #fff;
+  color: var(--c-on-accent);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--c-accent-hover);

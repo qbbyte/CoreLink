@@ -551,7 +551,7 @@ function clearResults() {
 }
 .btn-fill {
   background: var(--c-accent);
-  color: #fff;
+  color: var(--c-on-accent);
 }
 .btn-fill:hover:not(:disabled) {
   background: var(--c-accent-hover);

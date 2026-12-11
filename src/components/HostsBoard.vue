@@ -223,7 +223,7 @@ async function remove(s: SessionMeta) {
 }
 .btn-fill {
   background: var(--c-accent);
-  color: #fff;
+  color: var(--c-on-accent);
 }
 .btn-fill:hover {
   background: var(--c-accent-hover);

@@ -41,6 +41,15 @@
   --c-accent-soft: #eaf0ff;
   --c-accent-soft-hover: #dde8ff;
 
+  /* 强调色底上的文字：浅色主题配白字，深色主题的强调色偏亮，得配深色字 */
+  --c-on-accent: #ffffff;
+
+  /* ---------- 表单控件 ---------- */
+  /* 浅色下控件比弹窗略「沉」，深色下反而要略「浮」，都是为了让输入框从底色里分出来 */
+  --c-field-bg: var(--c-bg-subtle);
+  --c-field-bg-focus: var(--c-bg-surface);
+  --c-field-border: var(--c-border-strong);
+
   /* ---------- 语义色 ---------- */
   --c-success: #1a7f37;
   --c-success-soft: #e6f4ea;
@@ -226,6 +235,12 @@
   --c-accent-soft: rgba(38, 139, 210, 0.12);
   --c-accent-soft-hover: rgba(38, 139, 210, 0.2);
 
+  --c-on-accent: #ffffff;
+
+  --c-field-bg: var(--c-bg-subtle);
+  --c-field-bg-focus: var(--c-bg-surface);
+  --c-field-border: var(--c-border-strong);
+
   --c-success: #6b8f00;
   --c-success-soft: rgba(133, 153, 0, 0.14);
   --c-warning: #9a6f00;
@@ -304,6 +319,12 @@
   --c-accent-active: #4a7bf0;
   --c-accent-soft: rgba(91, 139, 255, 0.16);
   --c-accent-soft-hover: rgba(91, 139, 255, 0.24);
+
+  --c-on-accent: #0f1319;
+
+  --c-field-bg: #20262f;
+  --c-field-bg-focus: #242b36;
+  --c-field-border: #333c49;
 
   --c-success: #3fb950;
   --c-success-soft: rgba(63, 185, 80, 0.16);
@@ -394,6 +415,12 @@
   --c-accent-active: #6a8fe0;
   --c-accent-soft: rgba(122, 162, 247, 0.16);
   --c-accent-soft-hover: rgba(122, 162, 247, 0.26);
+
+  --c-on-accent: #16161e;
+
+  --c-field-bg: #1f2132;
+  --c-field-bg-focus: #24263a;
+  --c-field-border: #2f3552;
 
   --c-success: #9ece6a;
   --c-success-soft: rgba(158, 206, 106, 0.16);
