@@ -13,25 +13,44 @@ import { clearLogs, logState, type LogLevel } from "../../stores/eventlog";
 
 const onlyProblem = ref(false);
 
-const rows = computed(() => {
-  const list = logState.events;
-  return onlyProblem.value ? list.filter((e) => e.level !== "info") : list;
-});
+/**
+ * 时间列：当天只给「时分秒」，跨天才补日期。
+ * 日志现在会落盘，翻到昨天的行只写 `20:18:00` 会跟今天的混在一起，认不出先后。
+ */
+function stamp(at: number) {
+  const d = new Date(at);
+  const today = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  const sameDay =
+    d.getFullYear() === today.getFullYear() &&
+    d.getMonth() === today.getMonth() &&
+    d.getDate() === today.getDate();
+  if (sameDay) return { date: "", time, full: time };
+  // 同一年省掉年份，跨年才写全
+  const date =
+    d.getFullYear() === today.getFullYear()
+      ? `${p(d.getMonth() + 1)}-${p(d.getDate())}`
+      : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return { date, time, full: `${date} ${time}` };
+}
 
 /** 新事件在数组尾部，展示时倒过来，最新的一条在最上面 */
-const shown = computed(() => [...rows.value].reverse());
+const shown = computed(() => {
+  const list = onlyProblem.value
+    ? logState.events.filter((e) => e.level !== "info")
+    : logState.events;
+  return list.map((e) => ({ ...e, when: stamp(e.at) })).reverse();
+});
+
+/** 列表里有跨天的行时，时间列统一留出日期宽度，避免日期忽有忽无把正文挤得左右横跳 */
+const wideTime = computed(() => shown.value.some((r) => r.when.date));
 
 const levelText: Record<LogLevel, string> = {
   info: "正常",
   warn: "注意",
   error: "错误",
 };
-
-function time(at: number) {
-  const d = new Date(at);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
 </script>
 
 <template>
@@ -61,8 +80,17 @@ function time(at: number) {
       <p>没有异常事件。</p>
     </ul>
     <ul v-else class="logp-list">
-      <li v-for="e in shown" :key="e.id" class="logp-row" :class="e.level">
-        <span class="logp-time mono tabular">{{ time(e.at) }}</span>
+      <li
+        v-for="e in shown"
+        :key="e.id"
+        class="logp-row"
+        :class="e.level"
+        :title="e.when.full"
+      >
+        <span class="logp-time mono tabular" :class="{ wide: wideTime }">
+          <em v-if="e.when.date" class="logp-date">{{ e.when.date }}</em>
+          {{ e.when.time }}
+        </span>
         <span class="logp-dot" :title="levelText[e.level]"></span>
         <span class="logp-scope">{{ e.scope }}</span>
         <span class="logp-text ellipsis" :title="e.text">{{ e.text }}</span>
@@ -154,8 +182,23 @@ function time(at: number) {
 
 .logp-time {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px;
   font-size: var(--fs-11);
   color: var(--c-text-tertiary);
+}
+/* 有跨天行时统一留宽：日期时有时无会让正文左右横跳 */
+.logp-time.wide {
+  width: 88px;
+}
+
+/* 日期比时分秒再轻一档，扫时间轴时不跟具体时刻抢注意力 */
+.logp-date {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.62;
 }
 
 /* 级别只用一个小圆点，不给整行上底色，一屏几十行也不吵 */
