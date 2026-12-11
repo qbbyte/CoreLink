@@ -43,7 +43,10 @@ const rows = computed(() => {
     return (
       s.name.toLowerCase().includes(kw) ||
       s.host.toLowerCase().includes(kw) ||
-      s.user.toLowerCase().includes(kw)
+      s.user.toLowerCase().includes(kw) ||
+      // 系统列也能搜：想找「哪几台是 CentOS」时不用挨个看
+      (s.osName ?? "").toLowerCase().includes(kw) ||
+      (s.osDistro ?? "").toLowerCase().includes(kw)
     );
   });
 });
@@ -75,6 +78,15 @@ function tintFor(s: SessionMeta): string {
 /** 品牌色自带明度校正，此时不要再让深色主题的 CSS 抬亮二次加工 */
 function isBrandRow(s: SessionMeta): boolean {
   return store.ui.osIconBrand && hasBrandGlyph(s.osDistro ?? "", s.os ?? "");
+}
+
+/** 系统列：优先 PRETTY_NAME，去掉括号里的代号（`(Blue Onyx)` 这类对认系统没帮助） */
+function osLabel(s: SessionMeta): string {
+  const name = (s.osName || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  if (name) return name;
+  if (s.osDistro) return s.osDistro;
+  if (s.os) return s.os;
+  return "未识别";
 }
 
 function createNew() {
@@ -150,6 +162,7 @@ async function probeNow(s: SessionMeta) {
     <div class="btable-head">
       <span class="col-main">主机</span>
       <span class="col-addr">地址</span>
+      <span class="col-os">系统</span>
       <span class="col-group">分组</span>
       <span class="col-state">状态</span>
     </div>
@@ -170,11 +183,16 @@ async function probeNow(s: SessionMeta) {
         </span>
         <span class="cell-main">
           <b class="name ellipsis">{{ s.name }}</b>
-          <span class="sub ellipsis">
-            {{ s.user }}@{{ s.host }}<template v-if="s.osName"> · {{ s.osName }}</template>
-          </span>
+          <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
         </span>
         <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
+        <span
+          class="cell-os ellipsis"
+          :class="{ muted: osLabel(s) === '未识别' }"
+          :title="s.osName || osLabel(s)"
+        >
+          {{ osLabel(s) }}
+        </span>
         <span class="cell-group">
           <span v-if="s.group" class="pill">{{ s.group }}</span>
         </span>
@@ -330,7 +348,8 @@ async function probeNow(s: SessionMeta) {
 .btable-head,
 .brow {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) minmax(120px, 200px) 96px 82px 78px;
+  grid-template-columns:
+    28px minmax(0, 1fr) minmax(120px, 200px) minmax(96px, 150px) 96px 82px 78px;
   align-items: center;
   gap: var(--s-2);
 }
@@ -414,6 +433,15 @@ async function probeNow(s: SessionMeta) {
   white-space: nowrap;
 }
 
+.cell-os {
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  white-space: nowrap;
+}
+.cell-os.muted {
+  color: var(--c-text-disabled);
+}
+
 .pill {
   display: inline-block;
   max-width: 100%;
@@ -484,14 +512,26 @@ async function probeNow(s: SessionMeta) {
   color: var(--c-text-tertiary);
 }
 
-/* 窄一些的工作区：先收起分组列，再收起地址列 */
-@media (max-width: 1180px) {
+/* 窄一些的工作区按「先分组、后系统」的顺序收列：地址和状态永远留着 */
+@media (max-width: 1060px) {
+  .btable-head,
+  .brow {
+    grid-template-columns:
+      28px minmax(0, 1fr) minmax(110px, 1fr) minmax(90px, 140px) 82px 78px;
+  }
+  .cell-group,
+  .col-group {
+    display: none;
+  }
+}
+
+@media (max-width: 880px) {
   .btable-head,
   .brow {
     grid-template-columns: 28px minmax(0, 1fr) minmax(110px, 1fr) 82px 78px;
   }
-  .cell-group,
-  .col-group {
+  .cell-os,
+  .col-os {
     display: none;
   }
 }
