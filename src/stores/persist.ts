@@ -13,6 +13,7 @@ const KEY_UI = "coreterm.uiTheme";
 const KEY_SCRIPT = "coreterm.loginScript";
 const KEY_CLEAR = "coreterm.loginScriptClear";
 const KEY_SUGGEST = "coreterm.autoSuggest";
+const KEY_OS_BRAND = "coreterm.osIconBrand";
 
 /**
  * 旧版「冒号风格」模板（`\u@\h:` + 绿色）已下线：命中这条特征就当作空脚本，
@@ -132,6 +133,26 @@ export function readAutoSuggest(): boolean {
 export function writeAutoSuggest(on: boolean) {
   try {
     localStorage.setItem(KEY_SUGGEST, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 主机列表的系统图标是否用品牌色（Ubuntu 橙、Debian 红…）。
+ * 默认开：图标认得出来是第一目标；想要更素的可以关掉，退回分组色。
+ */
+export function readOsBrand(): boolean {
+  try {
+    return localStorage.getItem(KEY_OS_BRAND) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function writeOsBrand(on: boolean) {
+  try {
+    localStorage.setItem(KEY_OS_BRAND, on ? "1" : "0");
   } catch {
     // 忽略
   }

@@ -14,6 +14,7 @@ import {
   writeTermFont,
   writeTermTheme,
   writeUiTheme,
+  writeOsBrand,
 } from "./persist";
 import { store } from "./state";
 
@@ -97,6 +98,11 @@ export function setLoginClear(on: boolean) {
 }
 
 /** 命令联想开关：关掉之后 `handleLine` 直接不产生候选，终端行为回到原样 */
+export function setOsIconBrand(on: boolean) {
+  store.ui.osIconBrand = on;
+  writeOsBrand(on);
+}
+
 export function setAutoSuggest(on: boolean) {
   store.ui.autoSuggest = on;
   writeAutoSuggest(on);

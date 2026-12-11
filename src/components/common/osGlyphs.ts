@@ -81,3 +81,45 @@ export const FAMILY_SLUG: Record<string, string> = {
   bsd: "freebsd",
   linux: "linux",
 };
+
+/**
+ * 各家 logo 的主色（取自 Simple Icons 的官方 hex）。
+ *
+ * 纯色原样铺在界面上不一定好看——AlmaLinux / Apple 是纯黑、SUSE 接近纯黑，
+ * 所以取色后还要过一遍 `osBadge.readableBrand()` 按主题夹明度。
+ */
+export const OS_BRANDS: Record<string, string> = {
+  ubuntu: "#E95420",
+  debian: "#A81D33",
+  raspberrypi: "#A22846",
+  linuxmint: "#86BE43",
+  kalilinux: "#557C94",
+  centos: "#262577",
+  redhat: "#EE0000",
+  fedora: "#51A2DA",
+  rockylinux: "#10B981",
+  almalinux: "#000000",
+  archlinux: "#1793D1",
+  manjaro: "#35BFA4",
+  endeavouros: "#7F7FFF",
+  alpinelinux: "#0D597F",
+  opensuse: "#73BA25",
+  suse: "#0C322C",
+  gentoo: "#54487A",
+  nixos: "#5277C3",
+  apple: "#000000",
+  freebsd: "#AB2B28",
+  linux: "#FCC624",
+};
+
+/** `distro` → 族 两层查一遍，返回 Simple Icons 的 slug（可能为空串） */
+export function slugOf(distro: string, family: string): string {
+  const d = (distro || "").toLowerCase();
+  const f = (family || "").toLowerCase();
+  return DISTRO_SLUG[d] ?? FAMILY_SLUG[f] ?? "";
+}
+
+/** slug 对应的品牌色；没有品牌信息时返回空串 */
+export function brandOf(distro: string, family: string): string {
+  return OS_BRANDS[slugOf(distro, family)] ?? "";
+}

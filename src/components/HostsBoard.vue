@@ -10,6 +10,7 @@ import { computed, ref } from "vue";
 import { Pencil, Plus, Trash2, FileDown, Search } from "lucide-vue-next";
 
 import OsIcon from "./common/OsIcon.vue";
+import { brandTint, hasBrandGlyph } from "./common/osBadge";
 import { deleteSession, openSession, store } from "../store";
 import type { SessionMeta } from "../types";
 
@@ -54,6 +55,26 @@ function tintOf(s: SessionMeta) {
   let h = 0;
   for (let i = 0; i < key.length; i += 1) h = (h * 31 + key.charCodeAt(i)) % 997;
   return PALETTE[h % PALETTE.length];
+}
+
+/** 深色两套主题（品牌色需要另一档明度区间） */
+const darkTheme = computed(() => store.ui.uiTheme === "dark" || store.ui.uiTheme === "night");
+
+/**
+ * 色块配色：默认按系统取品牌色（认得出来的橙 / 红 / 蓝），
+ * 设置里关掉、或这台机还没探测出系统时，退回分组色。
+ */
+function tintFor(s: SessionMeta): string {
+  if (store.ui.osIconBrand) {
+    const brand = brandTint(s.osDistro ?? "", s.os ?? "", darkTheme.value);
+    if (brand) return brand;
+  }
+  return tintOf(s);
+}
+
+/** 品牌色自带明度校正，此时不要再让深色主题的 CSS 抬亮二次加工 */
+function isBrandRow(s: SessionMeta): boolean {
+  return store.ui.osIconBrand && hasBrandGlyph(s.osDistro ?? "", s.os ?? "");
 }
 
 function createNew() {
@@ -119,7 +140,11 @@ async function remove(s: SessionMeta) {
         class="brow"
         @click="openSession(s)"
       >
-        <span class="avatar" :style="{ '--tint': tintOf(s), '--tint-soft': `${tintOf(s)}1f` }">
+        <span
+          class="avatar"
+          :class="{ brand: isBrandRow(s) }"
+          :style="{ '--tint': tintFor(s), '--tint-soft': `${tintFor(s)}22` }"
+        >
           <OsIcon :os="s.os" :distro="s.osDistro" :name="s.osName" :size="15" />
         </span>
         <span class="cell-main">
@@ -325,6 +350,13 @@ async function remove(s: SessionMeta) {
 [data-theme="dark"] .avatar,
 [data-theme="night"] .avatar {
   color: color-mix(in srgb, var(--tint) 72%, var(--c-text-primary));
+}
+
+/* 品牌色在 JS 里已经按主题夹过明度，这里不要再抬一次，否则橙会变成粉 */
+.avatar.brand,
+[data-theme="dark"] .avatar.brand,
+[data-theme="night"] .avatar.brand {
+  color: var(--tint);
 }
 
 .cell-main {

@@ -29,6 +29,7 @@ import {
   readHistory,
   readLoginClear,
   readLoginScript,
+  readOsBrand,
   readSnippets,
   readTermFont,
   readTermTheme,
@@ -196,6 +197,8 @@ export const store = reactive({
     loginScriptClear: readLoginClear(),
     /** 命令联想：按历史补出灰色提示，→ 键接受 */
     autoSuggest: readAutoSuggest(),
+    /** 主机列表系统图标是否用品牌色（Ubuntu 橙 / Debian 红…） */
+    osIconBrand: readOsBrand(),
     /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
     termInsert: "",
     /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */

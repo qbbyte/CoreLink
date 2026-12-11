@@ -5,11 +5,12 @@
  */
 
 import { computed } from "vue";
-import { ChevronRight, Moon, Palette, Sparkles, Sun, Type } from "lucide-vue-next";
+import { ChevronRight, Moon, Palette, ServerCog, Sparkles, Sun, Type } from "lucide-vue-next";
 import {
   FONT_CHOICES,
   UI_THEMES,
   setAutoSuggest,
+  setOsIconBrand,
   setTermFont,
   setTermTheme,
   setUiTheme,
@@ -66,6 +67,22 @@ function toggleTheme() {
           <span class="tl">{{ t.label }}</span>
         </button>
       </div>
+    </div>
+
+    <div class="srow">
+      <span class="sico"><ServerCog :size="12" :stroke-width="1.5" /></span>
+      <span class="slabel">主机图标</span>
+      <span class="sval">{{ store.ui.osIconBrand ? "系统品牌色" : "跟随分组" }}</span>
+      <button
+        class="switch"
+        :class="{ on: store.ui.osIconBrand }"
+        role="switch"
+        :aria-checked="store.ui.osIconBrand"
+        title="主机列表按远端系统显示图标；这里决定用各家 logo 的主色还是分组的统一色"
+        @click="setOsIconBrand(!store.ui.osIconBrand)"
+      >
+        <i></i>
+      </button>
     </div>
   </div>
 
