@@ -97,6 +97,30 @@ export async function deleteSession(id: string) {
 
 // 分组不走这里：分组树由 src/utils/groups.ts 从会话列表现算（路径 `/` 分层）
 
+/**
+ * 批量应用分组改动（拖拽 / 改名 / 解散目录都走这一条）。
+ *
+ * 后端只有单条 upsert，所以逐条写；一次拖拽通常几台机器，几十毫秒的事。
+ * 中途失败就停下并记日志——已经写进去的保持写入，不做回滚：
+ * 回滚要再写一遍文件，失败时反而把成功的那部分也弄丢。
+ */
+export async function regroupSessions(patch: { id: string; group: string }[]) {
+  let changed = 0;
+  for (const p of patch) {
+    const meta = store.sessions.find((s) => s.id === p.id);
+    if (!meta || (meta.group ?? "") === p.group) continue;
+    try {
+      store.sessions = await sessionUpsert({ ...meta, group: p.group });
+      changed += 1;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      pushLog("warn", "分组", `保存分组失败（写入 ${changed} 条后停下）：${why}`);
+      return changed;
+    }
+  }
+  return changed;
+}
+
 // ---------------------------------------------------------------- 标签
 
 export function openSession(s: SessionMeta) {

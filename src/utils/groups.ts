@@ -139,3 +139,94 @@ export function allGroupPaths(sessions: SessionMeta[]): string[] {
   }
   return [...set].sort((a, b) => a.localeCompare(b, "zh"));
 }
+
+// ------------------------------------------------------------ 移动与改名
+
+/** 父路径 + 名字拼成一条完整路径；父为空就是根级 */
+export function joinGroup(parent: string, name: string): string {
+  const p = normalizeGroup(parent);
+  const n = normalizeGroup(name);
+  if (!p) return n;
+  if (!n) return p;
+  return `${p}${GROUP_SEP}${n}`;
+}
+
+/** 路径的父目录；根级返回空串 */
+export function parentOf(group: string): string {
+  const parts = splitGroup(group);
+  return parts.slice(0, -1).join(GROUP_SEP);
+}
+
+/**
+ * 把 `from` 子树整体换到 `to` 下：前缀替换，其余段保留。
+ *
+ * `to` 为空串表示挪到根级。返回这条路径在新树里的位置（供 UI 校验与选中）。
+ */
+export function rebase(group: string, from: string, to: string): string {
+  const g = normalizeGroup(group);
+  const f = normalizeGroup(from);
+  const t = normalizeGroup(to);
+  if (!f) return t ? joinGroup(t, g) : g;
+  // 挪到根级时，节点自己保留叶子名（`生产/华东` → `华东`），不能整个塌成空串
+  if (g === f) return t || splitGroup(f).slice(-1)[0];
+  if (!g.startsWith(`${f}${GROUP_SEP}`)) return g;
+  const rest = g.slice(f.length + 1);
+  return t ? joinGroup(t, rest) : rest;
+}
+
+/** `path` 是否是 `root` 的真子孙（拖拽时禁止把目录拖进自己肚子里） */
+export function isInside(path: string, root: string): boolean {
+  const r = normalizeGroup(root);
+  const p = normalizeGroup(path);
+  if (!r || !p) return false;
+  return p.startsWith(`${r}${GROUP_SEP}`);
+}
+
+export interface GroupPatch {
+  id: string;
+  group: string;
+}
+
+function patchOf(sessions: SessionMeta[], next: (s: SessionMeta) => string | null): GroupPatch[] {
+  const out: GroupPatch[] = [];
+  for (const s of sessions) {
+    const g = next(s);
+    if (g === null) continue;
+    if (normalizeGroup(s.group ?? "") === g) continue;
+    out.push({ id: s.id, group: g });
+  }
+  return out;
+}
+
+/** 把一棵子树挪到 `parent` 底下（`parent` 空串 = 根级） */
+export function movePlan(sessions: SessionMeta[], from: string, parent: string): GroupPatch[] {
+  const f = normalizeGroup(from);
+  if (!f) return [];
+  const leaf = splitGroup(f).slice(-1)[0];
+  const to = joinGroup(parent, leaf);
+  // 原地不动，或者要挪进自己的子孙里（那会丢节点）
+  if (to === f || isInside(to, f)) return [];
+  return patchOf(sessions, (s) => (underGroup(s.group ?? "", f) ? rebase(s.group ?? "", f, to) : null));
+}
+
+/** 改名：同父级下换一个名字，子树跟着走；撞上同名目录就等于合并 */
+export function renamePlan(sessions: SessionMeta[], path: string, name: string): GroupPatch[] {
+  const p = normalizeGroup(path);
+  const n = normalizeGroup(name);
+  if (!p || !n) return [];
+  const to = joinGroup(parentOf(p), n);
+  if (to === p) return [];
+  return patchOf(sessions, (s) => (underGroup(s.group ?? "", p) ? rebase(s.group ?? "", p, to) : null));
+}
+
+/** 解散一个目录：组内主机全部退回「未分组」，主机本身不删 */
+export function dissolvePlan(sessions: SessionMeta[], path: string): GroupPatch[] {
+  const p = normalizeGroup(path);
+  return patchOf(sessions, (s) => (underGroup(s.group ?? "", p) ? "" : null));
+}
+
+/** 把一批主机放进某个目录（`path` 空串 = 未分组） */
+export function assignPlan(ids: string[], path: string): GroupPatch[] {
+  return ids.map((id) => ({ id, group: normalizeGroup(path) }));
+}
+

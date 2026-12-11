@@ -6,13 +6,24 @@
  * 列表数据就是 store.sessions，与左侧会话树同源，不存在两套。
  */
 
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { Pencil, Plus, RefreshCw, Trash2, FileDown, Search, ChevronRight, ListTree, X } from "lucide-vue-next";
 
 import OsIcon from "./common/OsIcon.vue";
 import { brandTint, hasBrandGlyph } from "./common/osBadge";
-import { deleteSession, openSession, probeOs, store } from "../store";
-import { groupTree, leafName, splitGroup, underGroup, type GroupNode } from "../utils/groups";
+import { deleteSession, openSession, probeOs, regroupSessions, store } from "../store";
+import {
+  assignPlan,
+  dissolvePlan,
+  groupTree,
+  isInside,
+  leafName,
+  movePlan,
+  renamePlan,
+  splitGroup,
+  underGroup,
+  type GroupNode,
+} from "../utils/groups";
 import type { SessionMeta } from "../types";
 
 const q = ref("");
@@ -68,6 +79,110 @@ watch(tree, (nodes) => {
     list.some((n) => n.path === filter.value || alive(n.children));
   if (!alive(nodes)) filter.value = "*";
 });
+
+// ------------------------------------------------------- 移动（拖拽）
+type Drag =
+  | { kind: "session"; id: string; label: string }
+  | { kind: "group"; path: string };
+
+const drag = ref<Drag | null>(null);
+/** 当前悬停的投放目标；`__root__` 表示「全部主机」那一行（拖目录到根级） */
+const hoverPath = ref<string | null>(null);
+
+function startSessionDrag(e: DragEvent, s: SessionMeta) {
+  if (!e.dataTransfer) return;
+  drag.value = { kind: "session", id: s.id, label: s.name };
+  e.dataTransfer.effectAllowed = "move";
+  // 必须写一条数据，否则 WebView2 里 dragstart 不算成立
+  e.dataTransfer.setData("text/plain", s.name);
+}
+
+function startGroupDrag(e: DragEvent, path: string) {
+  if (!path || !e.dataTransfer) return;
+  drag.value = { kind: "group", path };
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", path);
+}
+
+function endDrag() {
+  drag.value = null;
+  hoverPath.value = null;
+}
+
+/**
+ * 这个目录能不能接住当前拖的东西。
+ *
+ * 目录不能拖进自己肚子里 —— 路径前缀替换会把整棵树搬到一个已经不存在的位置，
+ * 看起来像"分组凭空消失"，实际是数据被搬没了。
+ */
+function canDrop(path: string, kind: "session" | "group" | "root"): boolean {
+  const d = drag.value;
+  if (!d) return false;
+  if (kind === "root") return d.kind === "group";
+  if (d.kind === "session") return true;
+  return d.path !== path && !isInside(path, d.path);
+}
+
+function overNode(e: DragEvent, path: string) {
+  if (!canDrop(path, "group")) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  hoverPath.value = path;
+}
+
+function overRoot(e: DragEvent) {
+  if (!canDrop("", "root")) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  hoverPath.value = "__root__";
+}
+
+async function dropOn(path: string) {
+  const d = drag.value;
+  hoverPath.value = null;
+  if (!d || !canDrop(path, "group")) return;
+  if (d.kind === "session") {
+    await regroupSessions(assignPlan([d.id], path));
+  } else {
+    await regroupSessions(movePlan(store.sessions, d.path, path));
+  }
+  drag.value = null;
+}
+
+/** 拖到「全部主机」= 挪到根级（只对目录有意义，主机要归位请拖到「未分组」） */
+async function dropRoot() {
+  const d = drag.value;
+  hoverPath.value = null;
+  if (!d || d.kind !== "group") return;
+  await regroupSessions(movePlan(store.sessions, d.path, ""));
+  drag.value = null;
+}
+
+// ------------------------------------------------------- 改名 / 解散
+/** 正在改名的路径；`null` 表示没有在改名。不能用空串当"没在改名" —— 未分组节点的 path 就是空串 */
+const renaming = ref<string | null>(null);
+const renameText = ref("");
+/** 改名输入框；只可能有一个，直接拿 DOM 引用做聚焦与全选 */
+const renameEl = ref<HTMLInputElement | null>(null);
+
+function beginRename(path: string) {
+  renaming.value = path;
+  renameText.value = splitGroup(path).slice(-1)[0];
+  nextTick(() => renameEl.value?.select());
+}
+
+async function commitRename() {
+  const path = renaming.value;
+  const name = renameText.value.trim();
+  renaming.value = null;
+  if (path === null || !name) return;
+  await regroupSessions(renamePlan(store.sessions, path, name));
+}
+
+async function dissolve(path: string, total: number) {
+  if (!confirm(`解散目录「${path}」？\n组内 ${total} 台主机退回「未分组」，主机本身不删除。`)) return;
+  await regroupSessions(dissolvePlan(store.sessions, path));
+}
 
 const rows = computed(() => {
   const kw = q.value.trim().toLowerCase();
@@ -199,19 +314,36 @@ async function probeNow(s: SessionMeta) {
     </div>
 
     <div class="bbody" :class="{ 'tree-open': treeOpen }">
-      <aside v-if="treeOpen" class="btree">
-        <button class="tnode all" :class="{ on: filter === '*' }" @click="filter = '*'">
+      <aside v-if="treeOpen" class="btree" @dragend="endDrag">
+        <div
+          class="tnode all"
+          :class="{ on: filter === '*', drop: hoverPath === '__root__' }"
+          @click="filter = '*'"
+          @dragover="overRoot"
+          @dragleave="hoverPath = null"
+          @drop.prevent="dropRoot"
+        >
           <span class="tname">全部主机</span>
           <span class="tcount tabular">{{ store.sessions.length }}</span>
-        </button>
-        <button
+        </div>
+        <div
           v-for="n in treeRows"
           :key="n.path || 'ungrouped'"
           class="tnode"
-          :class="{ on: filter === n.path, dim: n.path === '' }"
+          :class="{
+            on: filter === n.path,
+            dim: n.path === '',
+            drop: hoverPath === n.path,
+            moving: drag && drag.kind === 'group' && drag.path === n.path,
+          }"
           :style="{ paddingLeft: `${6 + n.depth * 13}px` }"
           :title="n.path || '未分组'"
+          :draggable="!!n.path && renaming !== n.path"
           @click="pick(n.path)"
+          @dragstart="startGroupDrag($event, n.path)"
+          @dragover="overNode($event, n.path)"
+          @dragleave="hoverPath = null"
+          @drop.prevent="dropOn(n.path)"
         >
           <span
             class="tchev"
@@ -220,9 +352,30 @@ async function probeNow(s: SessionMeta) {
           >
             <ChevronRight v-if="n.kids" :size="11" :stroke-width="1.8" />
           </span>
-          <span class="tname ellipsis">{{ n.name }}</span>
-          <span class="tcount tabular">{{ n.total }}</span>
-        </button>
+          <input
+            v-if="renaming === n.path"
+            v-model="renameText"
+            class="tinput"
+            spellcheck="false"
+            @click.stop
+            @keyup.enter="commitRename"
+            @keyup.esc="renaming = null"
+            @blur="commitRename"
+            :ref="(el) => (renameEl = el as HTMLInputElement | null)"
+          />
+          <template v-else>
+            <span class="tname ellipsis">{{ n.name }}</span>
+            <span class="tcount tabular">{{ n.total }}</span>
+            <span v-if="n.path" class="tacts">
+              <button class="tact" title="重命名" @click.stop="beginRename(n.path)">
+                <Pencil :size="10" :stroke-width="1.6" />
+              </button>
+              <button class="tact" title="解散目录" @click.stop="dissolve(n.path, n.total)">
+                <Trash2 :size="10" :stroke-width="1.6" />
+              </button>
+            </span>
+          </template>
+        </div>
       </aside>
 
       <div class="bmain">
@@ -234,6 +387,8 @@ async function probeNow(s: SessionMeta) {
             <X :size="10" :stroke-width="1.8" />
             全部
           </button>
+          <span class="grow"></span>
+          <span v-if="treeOpen" class="bsub-hint">把主机拖到左侧目录即可移动</span>
         </div>
 
         <div class="btable-head">
@@ -249,7 +404,11 @@ async function probeNow(s: SessionMeta) {
             v-for="s in rows"
             :key="s.id"
             class="brow"
+            :class="{ moving: drag && drag.kind === 'session' && drag.id === s.id }"
+            draggable="true"
             @click="openSession(s)"
+            @dragstart="startSessionDrag($event, s)"
+            @dragend="endDrag"
           >
             <span
               class="avatar"
@@ -489,6 +648,60 @@ async function probeNow(s: SessionMeta) {
   color: var(--c-accent);
   opacity: 0.75;
 }
+/* 拖拽：可投放的目录描一圈虚边，正在拖的那一项半透明 */
+.tnode.drop {
+  background: var(--c-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--c-accent);
+  color: var(--c-accent);
+}
+.tnode.drop .tname {
+  color: var(--c-accent);
+}
+.tnode.moving,
+.brow.moving {
+  opacity: 0.4;
+}
+/* 重命名：就地换成输入框，不改行高，避免整棵树跳一下 */
+.tinput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--c-accent);
+  border-radius: var(--r-xs);
+  background: var(--c-bg-surface);
+  font: inherit;
+  font-size: var(--fs-12);
+  color: var(--c-text-primary);
+  outline: none;
+}
+.tacts {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+.tnode:hover .tacts {
+  display: flex;
+}
+.tnode:hover .tcount {
+  display: none;
+}
+.tact {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--c-text-tertiary);
+}
+.tact:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
 
 .bmain {
   display: flex;
@@ -529,6 +742,10 @@ async function probeNow(s: SessionMeta) {
 .bsub-x:hover {
   border-color: var(--c-border-strong);
   color: var(--c-text-primary);
+}
+.bsub-hint {
+  font-size: 10px;
+  color: var(--c-text-disabled);
 }
 
 /* 表头与数据行共用同一套列宽，保证 IP 一列对得齐 */

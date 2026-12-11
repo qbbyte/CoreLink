@@ -2,8 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   allGroupPaths,
+  assignPlan,
+  dissolvePlan,
   groupTree,
+  isInside,
+  joinGroup,
+  movePlan,
   normalizeGroup,
+  parentOf,
+  rebase,
+  renamePlan,
   splitGroup,
   underGroup,
   UNGROUPED,
@@ -87,5 +95,85 @@ describe("allGroupPaths", () => {
   it("给出每一层的完整路径，去重且有序", () => {
     const paths = allGroupPaths([host("a", "生产/华东/Web"), host("b", "生产/华东")]);
     expect(paths).toEqual(["生产", "生产/华东", "生产/华东/Web"]);
+  });
+});
+
+describe("joinGroup / parentOf / rebase", () => {
+  it("拼接与拆父级", () => {
+    expect(joinGroup("生产", "华东")).toBe("生产/华东");
+    expect(joinGroup("", "生产")).toBe("生产");
+    expect(parentOf("生产/华东/Web")).toBe("生产/华东");
+    expect(parentOf("生产")).toBe("");
+  });
+
+  it("前缀替换保留后缀；根级挪动时去掉前缀", () => {
+    expect(rebase("生产/华东/Web", "生产/华东", "机房A")).toBe("机房A/Web");
+    expect(rebase("生产/华东", "生产/华东", "机房A")).toBe("机房A");
+    expect(rebase("生产/华东", "生产/华东", "")).toBe("华东");
+    expect(rebase("测试/功能", "生产", "机房A")).toBe("测试/功能");
+  });
+
+  it("isInside 不把自身算成子孙", () => {
+    expect(isInside("生产/华东", "生产")).toBe(true);
+    expect(isInside("生产", "生产")).toBe(false);
+    expect(isInside("生产2", "生产")).toBe(false);
+  });
+});
+
+describe("movePlan", () => {
+  const sessions = [
+    host("a", "生产/华东"),
+    host("b", "生产/华东"),
+    host("c", "生产/华北"),
+    host("d", ""),
+  ];
+
+  it("整棵子树跟着走，兄弟目录不动", () => {
+    const plan = movePlan(sessions, "生产/华东", "机房A");
+    expect(plan).toEqual([
+      { id: "a", group: "机房A/华东" },
+      { id: "b", group: "机房A/华东" },
+    ]);
+  });
+
+  it("挪到根级", () => {
+    const plan = movePlan(sessions, "生产/华东", "");
+    expect(plan).toEqual([
+      { id: "a", group: "华东" },
+      { id: "b", group: "华东" },
+    ]);
+  });
+
+  it("原地不动 / 拖进自己子孙 都不产生改动", () => {
+    expect(movePlan(sessions, "生产/华东", "生产")).toEqual([]);
+    expect(movePlan(sessions, "生产", "生产/华东")).toEqual([]);
+    expect(movePlan(sessions, "不存在", "")).toEqual([]);
+  });
+});
+
+describe("renamePlan / dissolvePlan / assignPlan", () => {
+  const sessions = [host("a", "生产/华东/Web"), host("b", "生产/华东"), host("c", "")];
+
+  it("改名带着子树一起走", () => {
+    expect(renamePlan(sessions, "生产", "线上")).toEqual([
+      { id: "a", group: "线上/华东/Web" },
+      { id: "b", group: "线上/华东" },
+    ]);
+  });
+
+  it("空名字与同名都不改", () => {
+    expect(renamePlan(sessions, "生产", "  ")).toEqual([]);
+    expect(renamePlan(sessions, "生产", "生产")).toEqual([]);
+  });
+
+  it("解散目录退回未分组，主机不删", () => {
+    expect(dissolvePlan(sessions, "生产")).toEqual([
+      { id: "a", group: "" },
+      { id: "b", group: "" },
+    ]);
+  });
+
+  it("放进目录只是改 group，路径会先收敛", () => {
+    expect(assignPlan(["c"], " 生产 // 华东 ")).toEqual([{ id: "c", group: "生产/华东" }]);
   });
 });
