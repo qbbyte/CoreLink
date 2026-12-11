@@ -22,12 +22,14 @@ export interface SessionMeta {
   user: string;
   /** 是否把密码存入系统凭据库 */
   savePassword?: boolean;
-  /** 认证方式：password（默认）| key */
-  authType?: "password" | "key";
+  /** 认证方式：password（默认）| key | agent（系统 ssh-agent） */
+  authType?: "password" | "key" | "agent";
   /** 私钥认证时的私钥文件路径 */
   keyPath?: string;
   /** 连接途径：不填等于直连 */
   proxy?: ProxyConfig | null;
+  /** 连接建立后自动开启的转发规则（`-L` / `-D` / `-R`） */
+  forwards?: ForwardRule[];
 }
 
 /**
@@ -54,19 +56,48 @@ export type ProxyConfig =
       savePassword?: boolean;
     };
 
-/** 端口转发类型：本地固定目标 / 动态（SOCKS5） */
-export type ForwardKind = "local" | "dynamic";
+/** `~/.ssh/config` 里的一个 Host 块，来自 `ssh_config_scan`。 */
+export interface SshHost {
+  alias: string;
+  hostName: string;
+  user: string;
+  port: number;
+  /** 已展开成绝对路径的 IdentityFile，空串表示没配 */
+  identityFile: string;
+  /** 原样的 ProxyJump，形如 user@bastion:2200 */
+  proxyJump: string;
+  /** 原样的 ProxyCommand；这一版不导入，只用于提示 */
+  proxyCommand: string;
+}
+
+/** `ssh_config_scan` 的返回值。 */
+export interface SshConfigScan {
+  hosts: SshHost[];
+  warnings: string[];
+  /** 实际读取的配置文件路径 */
+  path: string;
+}
+
+/** 端口转发类型：本地固定目标 / 动态（SOCKS5）/ 远程（`-R`，监听在远端） */
+export type ForwardKind = "local" | "dynamic" | "remote";
 
 /** 一条转发规则；`id` 由后端生成，前端新建时留空 */
 export interface ForwardRule {
   id: string;
   kind: ForwardKind;
-  /** 本地监听地址，默认 127.0.0.1 */
+  /** 监听地址：本地/动态是监听在本机，远程是监听在远端；默认 127.0.0.1 */
   bindHost: string;
   bindPort: number;
-  /** 本地转发的目标；动态转发为空 */
+  /** 目标：前两种是远端目标，远程转发是本机目标；动态转发为空 */
   destHost: string;
   destPort: number;
+}
+
+/** 快捷命令片段：点一下把命令插到当前提示符后，不自动执行 */
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
 }
 
 /** `ssh_connect` 的入参，对应 Rust 的 `ConnectOpts`（camelCase）。 */
@@ -77,6 +108,8 @@ export interface ConnectOptions {
   password: string;
   keyPath?: string | null;
   keyPassphrase?: string | null;
+  /** 走系统 ssh-agent 认证；为真时忽略 password 与 keyPath */
+  useAgent?: boolean;
   acceptFingerprint?: string | null;
   cols?: number;
   rows?: number;
@@ -188,6 +221,17 @@ export interface LocalFileInfo {
   size: number;
   dir: boolean;
   exists: boolean;
+  /** 最后修改时间（毫秒）；外部编辑器回传靠它判断文件是否被保存过 */
+  mtime?: number;
+}
+
+/** 本地目录的一项（SFTP 双栏的「本机」侧） */
+export interface LocalEntry {
+  path: string;
+  name: string;
+  size: number;
+  dir: boolean;
+  mtime: number;
 }
 
 export interface TermFont {
@@ -275,5 +319,30 @@ export interface PortList {
   source: string;
   /** 进程名是否因权限不足而缺失 */
   limited: boolean;
+  error: string;
+}
+
+/** 一次 `exec` 通道的结果（批量执行用，不占终端、也不建 PTY） */
+export interface ExecOutput {
+  stdout: string;
+  stderr: string;
+  /** 远端 shell 给出的退出码；拿不到时为 -1 */
+  exitCode: number;
+}
+
+/** 批量执行里单台主机的状态与结果 */
+export interface BatchResult {
+  /** 会话 id，同一台主机可能被重复执行，所以还要配一个运行期 key */
+  key: string;
+  sessionId: string;
+  name: string;
+  host: string;
+  user: string;
+  status: "queued" | "running" | "ok" | "fail";
+  /** 毫秒；没跑完时为 0 */
+  durationMs: number;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
   error: string;
 }

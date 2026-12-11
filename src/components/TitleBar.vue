@@ -51,7 +51,33 @@ watch(
 <template>
   <header class="title-bar glass-bar">
     <div class="brand" data-tauri-drag-region>
-      <span class="logo" aria-hidden="true"></span>
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16">
+          <defs>
+            <linearGradient id="ct-logo-g" x1="0.15" y1="0" x2="0.7" y2="1">
+              <stop offset="0" stop-color="#5B8BFF" />
+              <stop offset="0.55" stop-color="#2F6BFF" />
+              <stop offset="1" stop-color="#1F57D8" />
+            </linearGradient>
+          </defs>
+          <rect width="24" height="24" rx="6.2" fill="url(#ct-logo-g)" />
+          <path
+            d="M7.3 7.05 L13.35 12 L7.3 16.95"
+            fill="none"
+            stroke="#fff"
+            stroke-width="2.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M14.7 16.95 H19.2"
+            fill="none"
+            stroke="#fff"
+            stroke-width="2.3"
+            stroke-linecap="round"
+          />
+        </svg>
+      </span>
       <span class="brand-name" data-tauri-drag-region>CoreTerm</span>
     </div>
 
@@ -111,11 +137,15 @@ watch(
   flex: 0 0 auto;
 }
 .logo {
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-  background: linear-gradient(155deg, #5b8bff 0%, var(--c-accent) 55%, #1f57d8 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 2px rgba(47, 107, 255, 0.3);
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.logo svg {
+  display: block;
+  filter: drop-shadow(0 1px 1.5px rgba(47, 107, 255, 0.35));
 }
 .brand-name {
   font-size: var(--fs-12);
@@ -124,11 +154,12 @@ watch(
   color: var(--c-text-primary);
 }
 
-/* 贴底标签：顶部圆角贴着标题栏下沿，激活时与内容面板同色 */
+/* 标签是圆角胶囊：与工作区卡片同一套圆角语言，选中态用白底 + 细边，
+   不再用贴底下划线（那会把标题栏和卡片切成两条硬线） */
 .tabs {
   display: flex;
-  align-items: flex-end;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   height: 100%;
   min-width: 0;
   flex: 0 1 auto;
@@ -147,33 +178,27 @@ watch(
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 6px 0 10px;
+  padding: 0 6px 0 11px;
   min-width: 104px;
   max-width: 190px;
-  border-radius: 6px 6px 0 0;
-  color: var(--c-text-secondary);
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  border-radius: var(--r-sm);
+  color: var(--c-text-tertiary);
+  transition:
+    color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
 }
 .tab:hover {
-  background: rgba(28, 42, 66, 0.045);
   color: var(--c-text-primary);
+  background: rgba(28, 42, 66, 0.05);
 }
-.tab-active {
+/* 选中：白底胶囊 + 细边，和下面的工作区卡片连成一体 */
+.tab-active,
+.tab-active:hover {
+  color: var(--c-text-primary);
   background: var(--c-bg-surface);
-  color: var(--c-text-primary);
-  /* 只画上、左、右三边，底部留空才能和下方内容区无缝相接 */
-  box-shadow: inset 0 1px 0 var(--glass-border), inset 1px 0 0 var(--glass-border),
-    inset -1px 0 0 var(--glass-border);
-}
-.tab-active::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 10px;
-  width: 14px;
-  height: 2px;
-  border-radius: 0 0 2px 2px;
-  background: var(--c-accent);
+  box-shadow:
+    inset 0 0 0 1px var(--c-border-subtle),
+    0 1px 2px rgba(28, 42, 66, 0.06);
 }
 .tab-name {
   font-size: var(--fs-12);
@@ -203,12 +228,12 @@ watch(
   display: flex;
   align-items: center;
   justify-content: center;
-  align-self: flex-end;
+  align-self: center;
   flex: 0 0 auto;
   width: 28px;
   height: 28px;
-  margin-left: 4px;
-  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  margin-left: 2px;
+  border-radius: var(--r-sm);
   color: var(--c-text-tertiary);
   transition: background var(--dur-fast), color var(--dur-fast);
 }

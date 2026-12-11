@@ -41,6 +41,13 @@ input {
   color: inherit;
 }
 
+/* 键盘焦点：全站按钮/输入都是原生 outline:none 之后没有任何提示，
+   Tab 走一遍根本看不出焦点在哪。只在键盘导航时出现，鼠标点击不闪框。 */
+:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+
 /* ---------------- 主网格：列 48 / 260 / 1fr / 380，行 36 / 1fr / 200 / 24 ---------------- */
 .app-backdrop {
   height: 100vh;
@@ -55,23 +62,27 @@ input {
   height: 100vh;
   width: 100vw;
   overflow: hidden;
-  /* 三个尺寸都可被拖拽覆盖：JS 把用户拉的像素值写在 .grid-shell 的内联 style 上，
-     没拖过就走这里的默认值（随视口收放，48 / 180–260 / 1fr / 260–380，永不溢出）。 */
-  --w-side: clamp(180px, 18vw, 260px);
-  --w-sftp: clamp(260px, 26vw, 380px);
-  --h-drawer-h: var(--h-drawer);
-  /* 收起抽屉时 --h-drawer-h 还是用户拉的那个值，实际占位要单独一条 */
-  --h-drawer-cur: var(--h-drawer-h);
-  grid-template-columns: var(--w-activitybar) var(--w-side) minmax(0, 1fr)
-    var(--w-sftp);
+  /* 尺寸都可被拖拽覆盖：JS 把用户拉的像素值写在 .grid-shell 的内联 style 上，
+     没拖过就走这里的默认值（56 / 1fr / 280–760，永不溢出）。 */
+  --w-tool: clamp(280px, 24vw, 760px);
+  /* 收起工具面板时 --w-tool 还是用户拉的那个值，实际占位要单独一条 */
+  --w-tool-cur: var(--w-tool);
+  grid-template-columns: var(--w-activitybar) minmax(0, 1fr) var(--w-tool-cur);
   grid-template-rows:
-    var(--h-titlebar) minmax(0, 1fr) var(--h-drawer-cur)
+    var(--h-titlebar) minmax(0, 1fr)
     var(--h-statusbar);
   grid-template-areas:
-    "title title title title"
-    "act side work sftp"
-    "act drawer drawer drawer"
-    "status status status status";
+    "title title title"
+    "act work tool"
+    "status status status";
+}
+
+/* 工具面板收起：第三列宽度归零，终端吃满 */
+.grid-shell[data-tool="off"] {
+  --w-tool-cur: 0px;
+}
+.grid-shell[data-tool="off"] .area-tool {
+  display: none;
 }
 
 .area-title {
@@ -80,28 +91,29 @@ input {
 .area-act {
   grid-area: act;
 }
-.area-side {
-  grid-area: side;
-}
+/* 终端是浮起的卡片：窗口底色透出四周，靠 1px 边与 8px 圆角收边。
+   这一层 padding 也让 xterm 的滚动条不贴着窗口边缘。 */
 .area-work {
   grid-area: work;
+  margin: 8px;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--c-bg-surface);
+  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.04);
 }
-.area-sftp {
-  grid-area: sftp;
-}
-.area-drawer {
-  grid-area: drawer;
+/* 工具面板同样是浮起卡片：两块圆角一致，中间的 8px 缝隙就是窗口底色透出来的沟 */
+.area-tool {
+  grid-area: tool;
+  margin: 8px 8px 8px 0;
+  border: 1px solid var(--c-border-subtle);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--c-bg-surface);
+  box-shadow: 0 1px 2px rgba(28, 42, 66, 0.04);
 }
 .area-status {
   grid-area: status;
-}
-
-/* 抽屉收起：整行高度归零，工作区吃满，不留空白 */
-.grid-shell[data-drawer="off"] {
-  --h-drawer-cur: 0px;
-}
-.grid-shell[data-drawer="off"] .area-drawer {
-  display: none;
 }
 
 /* ---------------- 分隔条：拖动改宽窄，双击恢复默认 ---------------- */
@@ -167,59 +179,48 @@ body.is-row-resizing * {
   cursor: row-resize !important;
 }
 
-.area-resizer-side {
-  left: calc(var(--w-activitybar) + var(--w-side) - 3.5px);
+.area-resizer-tool {
+  right: calc(var(--w-tool-cur) - 3.5px);
   top: var(--h-titlebar);
-  bottom: calc(var(--h-statusbar) + var(--h-drawer-cur));
+  bottom: var(--h-statusbar);
 }
-.area-resizer-sftp {
-  right: calc(var(--w-sftp) - 3.5px);
-  top: var(--h-titlebar);
-  bottom: calc(var(--h-statusbar) + var(--h-drawer-cur));
-}
-.area-resizer-drawer {
-  left: var(--w-activitybar);
-  right: 0;
-  bottom: calc(var(--h-statusbar) + var(--h-drawer-cur) - 3.5px);
-}
-/* 抽屉收起了就没有可拖的边 */
-.grid-shell[data-drawer="off"] .area-resizer-drawer {
+/* 工具面板收起了就没有可拖的边 */
+.grid-shell[data-tool="off"] .area-resizer-tool {
   display: none;
 }
 
-/* ---------------- 窄窗：文件面板从第四列改为覆盖式浮层 ----------------
-   四列硬撑在 1100px 以下会把终端挤到放不下一行命令，这里让 SFTP 脱离网格，
-   需要时从右侧滑出，终端拿回整块宽度。入口在活动栏的「文件面板」图标。 */
+/* ---------------- 窄窗：工具面板从第三列改为覆盖式浮层 ----------------
+   1100px 以下三列会把终端挤到放不下一行命令，这里让工具面板脱离网格，
+   需要时从右侧滑出，终端拿回整块宽度。入口在左侧导航的「文件 / 监控」等项。 */
 @media (max-width: 1100px) {
   .grid-shell {
-    grid-template-columns: var(--w-activitybar) var(--w-side) minmax(0, 1fr) 0px;
+    grid-template-columns: var(--w-activitybar) minmax(0, 1fr) 0px;
   }
-  .area-sftp {
-    /* 组件自己的 scoped `.sftp` 里写了 position: relative（给右键菜单定位），
-       特异性比这里高，必须 !important 才能脱出网格。
-       注意：绝对定位的 grid 子元素，包含块是它自己的 grid area（正好是
-       标题栏下到抽屉上沿那一行），所以 top/bottom 用 0 就铺满这一行。 */
+  .area-tool {
+    /* 组件自己的 scoped `.tool` 里写了 position: relative（给右键菜单定位），
+       特异性比这里高，必须 !important 才能脱出网格。 */
     position: absolute !important;
     top: 0;
     right: 0;
     bottom: 0;
-    width: min(360px, 86vw);
+    width: min(368px, 88vw);
+    margin: 8px;
     z-index: 26;
-    border-left: 1px solid var(--c-border-subtle);
+    border: 1px solid var(--c-border-subtle);
     box-shadow: -10px 0 28px rgba(28, 42, 66, 0.14);
-    transform: translateX(100%);
+    transform: translateX(calc(100% + 8px));
     transition: transform var(--dur-base) var(--ease);
   }
-  .grid-shell[data-sftp="on"] .area-sftp {
+  .grid-shell[data-tool="on"] .area-tool {
     transform: none;
   }
-  .area-resizer-sftp {
+  .area-resizer-tool {
     display: none;
   }
 }
 
 /* 只在窄窗浮层打开时出现 */
-.sftp-scrim {
+.tool-scrim {
   display: none;
   position: absolute;
   inset: var(--h-titlebar) 0 var(--h-statusbar) 0;
@@ -227,7 +228,7 @@ body.is-row-resizing * {
   background: rgba(28, 42, 66, 0.1);
 }
 @media (max-width: 1100px) {
-  .sftp-scrim {
+  .tool-scrim {
     display: block;
   }
 }
@@ -258,6 +259,17 @@ body.is-row-resizing * {
   letter-spacing: 0.02em;
   color: var(--c-text-tertiary);
   white-space: nowrap;
+}
+
+/* 分屏块的标题后缀：和主标签区分开，避免两块看着一模一样 */
+.split-tag {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--c-border-subtle);
+  background: var(--c-bg-subtle);
+  font-size: 10px;
+  color: var(--c-text-secondary);
 }
 
 .scroll-y {

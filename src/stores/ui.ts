@@ -5,8 +5,15 @@
  */
 
 import { ptyInput } from "../api/ssh";
-import type { TermFont, TermTheme } from "../types";
-import { writeLoginClear, writeLoginScript, writeTermFont, writeTermTheme } from "./persist";
+import type { Snippet, TermFont, TermTheme } from "../types";
+import {
+  writeAutoSuggest,
+  writeLoginClear,
+  writeLoginScript,
+  writeSnippets,
+  writeTermFont,
+  writeTermTheme,
+} from "./persist";
 import { store } from "./state";
 
 /** 把一段文本交给活动终端，粘贴到当前命令后面（不自动回车） */
@@ -59,6 +66,12 @@ export function setLoginClear(on: boolean) {
   writeLoginClear(on);
 }
 
+/** 命令联想开关：关掉之后 `handleLine` 直接不产生候选，终端行为回到原样 */
+export function setAutoSuggest(on: boolean) {
+  store.ui.autoSuggest = on;
+  writeAutoSuggest(on);
+}
+
 /**
  * 把多行脚本压成一条可执行命令：
  * 逐行发送会让 shell 把每行都回显出来，屏幕上留一串命令；压成一行只回显一次，
@@ -82,4 +95,28 @@ export async function pushToActiveSession(text: string) {
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------- 快捷命令
+
+/** 增改一条快捷命令；按 id 判断，空 id 视为新增 */
+export function saveSnippet(snippet: Snippet) {
+  const list = store.ui.snippets.slice();
+  const i = list.findIndex((s) => s.id === snippet.id);
+  if (i >= 0) list[i] = snippet;
+  else list.push(snippet);
+  store.ui.snippets = list;
+  writeSnippets(list);
+}
+
+export function removeSnippet(id: string) {
+  const list = store.ui.snippets.filter((s) => s.id !== id);
+  store.ui.snippets = list;
+  writeSnippets(list);
+}
+
+/** 点一条快捷命令：插到提示符后面，由用户自己回车 */
+export function useSnippet(snippet: Snippet) {
+  insertToTerminal(snippet.command);
+  store.ui.snippetsOpen = false;
 }

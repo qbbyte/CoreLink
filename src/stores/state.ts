@@ -8,9 +8,12 @@
 
 import { reactive } from "vue";
 import type {
+  BatchResult,
   ConnStatus,
   FilePreviewState,
+  ForwardKind,
   ForwardRule,
+  LocalEntry,
   PortEntry,
   RemoteEntry,
   SessionMeta,
@@ -19,7 +22,17 @@ import type {
   TermTheme,
   TransferTask,
 } from "../types";
-import { readLoginClear, readLoginScript, readTermFont, readTermTheme } from "./persist";
+import {
+  readAutoSuggest,
+  readForwardBookmarks,
+  readHistory,
+  readLoginClear,
+  readLoginScript,
+  readSnippets,
+  readTermFont,
+  readTermTheme,
+  type ForwardBookmark,
+} from "./persist";
 
 export interface TabMeta {
   id: string;
@@ -42,6 +55,14 @@ export const store = reactive({
   tabs: [] as TabMeta[],
   activeId: "",
   activeTab: "",
+
+  /**
+   * 终端分屏：key 是主标签 id，值是第二块终端的方向。
+   *
+   * 分屏的第二块用派生 pane 键 `${tabId}#split` 记录自己的连接状态，不占 `tabs`
+   * 的位置（标题栏不该因为它多出一个标签）；配置仍复用主标签的会话。
+   */
+  splits: {} as Record<string, "row" | "col">,
 
   /** 每个标签各自的连接状态，切标签不会互相覆盖 */
   conns: {} as Record<string, TabConn>,
@@ -70,6 +91,24 @@ export const store = reactive({
     preview: null as FilePreviewState | null,
     /** 预览读取中（大文件或慢链路时先给个加载态） */
     previewLoading: false,
+    /** 正在用本机编辑器编辑的远端文件；同时只跟踪一个，够用且状态不会打架 */
+    editing: null as null | {
+      sessionId: string;
+      remotePath: string;
+      localPath: string;
+      /** 上次回传时本地文件的 mtime，用来判断"用户又存了一次盘" */
+      mtime: number;
+      state: "idle" | "saving" | "saved" | "error";
+      savedAt: number;
+    },
+    /** 双栏模式：左侧多出一列本机目录，窄面板下不显示 */
+    dual: false,
+    localPath: "",
+    localEntries: [] as LocalEntry[],
+    /** 本机侧选中的绝对路径：中间那列的上传按钮要读它 */
+    localSelected: [] as string[],
+    localLoading: false,
+    localError: "",
   },
 
   /** 真实传输队列，初始为空 */
@@ -98,18 +137,46 @@ export const store = reactive({
     loading: false,
   },
 
+  /**
+   * 多机批量执行。命令、勾选的主机与结果都留在 store 里，
+   * 切到终端看一眼再切回来不会白跑一遍。
+   */
+  batch: {
+    command: "",
+    /** 同时开几条连接；服务器多时 4 条够快，也不至于把自己 IP 打上黑名单 */
+    concurrency: 4,
+    /** 单台超时（秒） */
+    timeout: 30,
+    selected: [] as string[],
+    running: false,
+    results: [] as BatchResult[],
+  },
+
   ui: {
     newSessionOpen: false,
+    /** 从 ~/.ssh/config 导入会话的弹窗 */
+    sshImportOpen: false,
     editing: null as SessionMeta | null,
     settingsOpen: false,
-    drawerOpen: true,
-    /** 抽屉当前显示哪一页 */
-    drawerTab: "transfer" as "transfer" | "sys" | "ports",
     /**
-     * 窄窗下文件面板是否展开。宽窗时 SFTP 常驻第四列，这个值不起作用，
-     * 由 CSS 媒体查询控制（<=1100px 才变成覆盖式浮层）。
+     * 右侧工具面板是否展开。宽窗时占第四列（宽度可拖），窄窗（<=1100px）
+     * 时变成从右侧滑出的浮层——两种情况共用这一个开关。
      */
-    sftpOpen: false,
+    toolOpen: true,
+    /** 工具面板当前页签：文件 / 监控 / 传输 / 端口 */
+    toolTab: "files" as
+      | "files"
+      | "sys"
+      | "forward"
+      | "svclog"
+      | "transfer"
+      | "ports"
+      | "log",
+    /**
+     * 工作区当前显示什么：终端标签页，还是主机库。
+     * 会话列表不再常驻一列，切会话改走「主机库」这个页面。
+     */
+    workView: "terminal" as "terminal" | "hosts" | "batch",
     /** 递增即请求侧栏聚焦搜索框 */
     searchFocusTick: 0,
     /** 终端配色：只有终端区跟着变，其余 UI 始终浅色 */
@@ -120,9 +187,34 @@ export const store = reactive({
     loginScript: readLoginScript(),
     /** 执行完是否清屏，抹掉命令行本身的回显 */
     loginScriptClear: readLoginClear(),
+    /** 命令联想：按历史补出灰色提示，→ 键接受 */
+    autoSuggest: readAutoSuggest(),
     /** 待插入到活动终端的文本（由 SFTP 右键等触发，TerminalView 消费后清空） */
     termInsert: "",
     /** 递增即有一次新的插入请求，避免同一段文本被重复消费 */
     termInsertTick: 0,
+    /** 快捷命令：点一下插到提示符后面，不自动执行 */
+    snippets: readSnippets(),
+    /** 快捷命令面板是否展开 */
+    snippetsOpen: false,
+    /** 快捷命令面板当前页签 */
+    snippetTab: "saved" as "saved" | "recent",
+    /** 命令历史：只记本机敲过的命令，不含远端回显与输出 */
+    cmdHistory: readHistory(),
+    /** 全局转发书签：跨会话，可勾选「连上就开」 */
+    forwardBookmarks: readForwardBookmarks() as ForwardBookmark[],
+    /**
+     * 转发表单草稿：切到别的页签会把面板整块卸载，值放组件里会被重置回默认，
+     * 所以这里只存"正在填的那几条"，不持久化到磁盘。
+     */
+    forwardDraft: {
+      kind: "local" as ForwardKind,
+      bindHost: "127.0.0.1",
+      bindPort: 8080 as number | null,
+      destHost: "127.0.0.1",
+      destPort: 3306 as number | null,
+    },
+    /** 命令广播：输入同时发给其它已连接会话；不持久化，重启即关 */
+    broadcast: false,
   },
 });

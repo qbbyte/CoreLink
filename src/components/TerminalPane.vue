@@ -1,39 +1,116 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { Plug, Plus } from "lucide-vue-next";
+import { computed, ref } from "vue";
+import HostsBoard from "./HostsBoard.vue";
+import BatchBoard from "./BatchBoard.vue";
 import TerminalView from "./TerminalView.vue";
-import { store } from "../store";
+import { closeSplit, splitOf, splitPaneId, store, toggleSplit } from "../store";
 
 const tabs = computed(() => store.tabs);
+/** 当前标签的分屏方向；空表示没分屏 */
+const splitDir = computed(() => splitOf(store.activeTab));
+/** 工作区此刻显示终端、主机库还是批量执行页；切走时终端只是藏起来，连接不断 */
+const showTerm = computed(() => store.ui.workView === "terminal" && tabs.value.length > 0);
+/**
+ * 主机库同时承担「终端的空状态」：停在这个视图但一个标签都没有时，
+ * 与其给一块空白，不如直接给可操作的主机清单。
+ * 注意不能再写成 `|| !tabs.length` —— 那会把批量执行页也一起顶掉，
+ * 三个导航按钮点下去就全长得一样了。
+ */
+const showHosts = computed(
+  () => store.ui.workView === "hosts" || (store.ui.workView === "terminal" && !tabs.value.length)
+);
+const showBatch = computed(() => store.ui.workView === "batch");
 
-function newSession() {
-  store.ui.editing = null;
-  store.ui.newSessionOpen = true;
+const gridRef = ref<HTMLElement | null>(null);
+/** 第一块占多少，0.5 即对半；拖分隔条时改它 */
+const first = ref(0.5);
+const dragging = ref(false);
+
+/** 减掉的 2px 是分隔条 5px 里压进第一块的那部分，保证两块加起来不超出容器 */
+const mainStyle = computed(() =>
+  splitDir.value
+    ? { flex: `0 0 calc(${(first.value * 100).toFixed(2)}% - 2px)` }
+    : undefined
+);
+
+function dragStart(e: PointerEvent) {
+  dragging.value = true;
+  (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  document.body.classList.add(splitDir.value === "col" ? "is-row-resizing" : "is-col-resizing");
+}
+
+/** 上下分屏看纵向比例，左右分屏看横向，钳在 0.2~0.8 之间留最少 5 行 / 40 列 */
+function dragMove(e: PointerEvent) {
+  if (!dragging.value) return;
+  const box = gridRef.value?.getBoundingClientRect();
+  if (!box) return;
+  const pct =
+    splitDir.value === "col"
+      ? (e.clientY - box.top) / box.height
+      : (e.clientX - box.left) / box.width;
+  first.value = Math.min(0.8, Math.max(0.2, pct));
+}
+
+function dragEnd() {
+  if (!dragging.value) return;
+  dragging.value = false;
+  document.body.classList.remove("is-col-resizing", "is-row-resizing");
 }
 </script>
 
 <template>
   <section class="panel work">
-    <!-- 每个标签一份独立终端与独立 SSH 会话，切换只改可见性 -->
-    <TerminalView
-      v-for="t in tabs"
-      :key="t.id"
-      v-show="t.id === store.activeTab"
-      class="term-layer"
-      :tab-id="t.id"
-      :active="t.id === store.activeTab"
-    />
+    <div
+      ref="gridRef"
+      class="work-grid"
+      :class="splitDir ? `split-${splitDir}` : 'single'"
+    >
+      <!-- 每个标签一份独立终端与独立 SSH 会话，切换只改可见性 -->
+      <div class="work-cell" :style="mainStyle">
+        <TerminalView
+          v-for="t in tabs"
+          :key="t.id"
+          v-show="showTerm && t.id === store.activeTab"
+          class="term-layer"
+          :tab-id="t.id"
+          :active="showTerm && t.id === store.activeTab"
+          @split="(dir) => toggleSplit(t.id, dir)"
+        />
 
-    <div v-if="!tabs.length" class="empty-mask">
-      <div class="empty-card">
-        <Plug :size="20" :stroke-width="1.5" class="empty-icon" />
-        <p class="empty-title">还没有打开会话</p>
-        <p class="empty-note">在左侧点一个会话打开标签，再填密码连接；也可以用快捷键。</p>
-        <button class="empty-cta" @click="newSession">
-          <Plus :size="13" :stroke-width="1.5" />
-          新建会话
-          <kbd>Ctrl T</kbd>
-        </button>
+        <!-- 没有标签、主动切到主机库、或进了批量执行页时，终端让位 -->
+        <HostsBoard v-if="showHosts" class="board-layer" />
+        <BatchBoard v-else-if="showBatch" class="board-layer" />
+      </div>
+
+      <!-- 分隔条：只改第一块的 flex-basis，两块合计仍是 100%，不会挤爆容器 -->
+      <div
+        v-if="splitDir"
+        class="split-resizer"
+        :class="{ 'is-dragging': dragging }"
+        title="拖动调整两块的比例"
+        @pointerdown="dragStart"
+        @pointermove="dragMove"
+        @pointerup="dragEnd"
+        @pointercancel="dragEnd"
+      ></div>
+
+      <!-- 分屏块：复用所属标签的会话配置，但从一条空连接开始，可单独连别的主机。
+           按标签分别渲染、用 v-show 切换，切标签时连接不会断。 -->
+      <div
+        v-for="(_dir, tabId) in store.splits"
+        :key="`split-${tabId}`"
+        v-show="showTerm && tabId === store.activeTab"
+        class="work-cell"
+      >
+        <TerminalView
+          :key="splitPaneId(tabId)"
+          class="term-layer"
+          :tab-id="splitPaneId(tabId)"
+          :meta-id="tabId"
+          :active="showTerm && tabId === store.activeTab"
+          split
+          @close-split="closeSplit(tabId)"
+        />
       </div>
     </div>
   </section>
@@ -45,60 +122,81 @@ function newSession() {
   min-width: 0;
   overflow: hidden;
 }
+.work-grid {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.work-cell {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 压在两条 cell 的接缝上，视觉上就是那条 1px 分界线本身 */
+.split-resizer {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 5px;
+  margin-left: -3px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.split-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 1px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--c-accent);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.split-resizer:hover::after,
+.split-resizer.is-dragging::after {
+  opacity: 0.55;
+}
+.split-col .split-resizer {
+  flex-basis: 5px;
+  margin: -3px 0 0;
+  cursor: row-resize;
+}
+.split-col .split-resizer::after {
+  width: 100%;
+  height: 1px;
+}
+.work-cell + .work-cell {
+  border-left: 1px solid var(--c-border-subtle);
+}
+.split-row {
+  flex-direction: row;
+}
+.split-col {
+  flex-direction: column;
+}
+.split-col .work-cell + .work-cell {
+  border-left: 0;
+  border-top: 1px solid var(--c-border-subtle);
+}
+/* 中间隔着分隔条，相邻选择器断了，分界线改由后一块自己画 */
+.split-row > .work-cell:last-child {
+  border-left: 1px solid var(--c-border-subtle);
+}
+.split-col > .work-cell:last-child {
+  border-left: 0;
+  border-top: 1px solid var(--c-border-subtle);
+}
 .term-layer {
   position: absolute;
   inset: 0;
 }
-.empty-mask {
+.board-layer {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: var(--s-6);
-  pointer-events: none;
-}
-.empty-card {
-  text-align: center;
-  color: var(--c-text-tertiary);
-}
-.empty-icon {
-  color: var(--c-text-disabled);
-}
-.empty-title {
-  margin: 8px 0 4px;
-  font-size: var(--fs-13);
-  color: var(--c-text-secondary);
-}
-.empty-note {
-  margin: 0;
-  font-size: var(--fs-11);
-}
-
-/* 空态里直接给入口：新手不会先去找左边那一列小字 */
-.empty-cta {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  margin-top: 14px;
-  padding: 0 10px 0 12px;
-  border-radius: var(--r-sm);
-  background: var(--c-accent);
-  color: #fff;
-  font-size: var(--fs-12);
-  transition: background var(--dur-fast) var(--ease);
-}
-.empty-cta:hover {
-  background: var(--c-accent-hover);
-}
-.empty-cta kbd {
-  font: inherit;
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: var(--r-xs);
-  background: rgba(255, 255, 255, 0.22);
-  letter-spacing: 0.02em;
 }
 </style>

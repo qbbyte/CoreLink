@@ -49,15 +49,25 @@
   --c-danger-soft: #fdeced;
   --c-danger-hover: #b81b26;
 
-  /* ---------- 液态玻璃 ---------- */
-  --glass-bg: rgba(255, 255, 255, 0.62);
-  --glass-bg-elevated: rgba(255, 255, 255, 0.78);
+  /* ---------- 液态玻璃 ----------
+     颜色只做「半透明 + 模糊 + 高光」，不叠任何彩色滤镜；
+     所谓液态感来自三件事：背景有可透的光斑、顶部一层镜面高光、边缘一圈白色亮环。 */
+  --glass-bg: rgba(255, 255, 255, 0.52);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.7);
   --glass-border: rgba(28, 36, 48, 0.08);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --glass-blur: blur(24px) saturate(140%);
-  --glass-blur-strong: blur(40px) saturate(140%);
-  --glass-shadow: 0 8px 32px rgba(28, 42, 66, 0.12);
-  --glass-shadow-sm: 0 2px 8px rgba(28, 42, 66, 0.08);
+  --glass-rim: rgba(255, 255, 255, 0.62);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --glass-blur: blur(26px) saturate(180%);
+  --glass-blur-strong: blur(44px) saturate(200%);
+  --glass-shadow: 0 18px 48px -16px rgba(23, 38, 64, 0.28);
+  --glass-shadow-sm: 0 2px 10px rgba(28, 42, 66, 0.1);
+  /* 镜面高光：上半部泛白，往下淡出，玻璃才有「厚」的错觉 */
+  --glass-specular: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.2) 30%,
+    rgba(255, 255, 255, 0) 58%
+  );
   /* 边缘折射：上亮下暗 */
   --glass-edge: linear-gradient(
     180deg,
@@ -66,7 +76,7 @@
     rgba(28, 36, 48, 0.11) 100%
   );
 
-  /* ---------- 背景底纹 ---------- */
+  /* ---------- 背景底纹（只作底色，不再为玻璃造光斑） ---------- */
   --bg-gradient: radial-gradient(
       120% 90% at 12% 0%,
       #f6f9fd 0%,
@@ -90,12 +100,14 @@
   --col-perm: 72px;
   --col-name-min: 160px;
 
-  /* ---------- 圆角 ---------- */
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 12px;
-  --r-xl: 16px;
+  /* ---------- 圆角 ----------
+     往圆润方向调了一档：VS Code 那种卡片感靠的是"面积大 + 角小圆"，4px 太硬、
+     16px 又像移动端，所以 5 / 8 / 10 / 14 / 18 这一组最稳。 */
+  --r-xs: 5px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
 
   /* ---------- 间距（4px 基数） ---------- */
   --s-1: 4px;
@@ -121,15 +133,16 @@
   --dur-base: 160ms;
 
   /* ---------- 布局断点 ---------- */
-  --w-activitybar: 48px;
+  /* 左侧是 56px 图标导航条：会话列表已并入「主机库」页面，不再常驻一列 */
+  --w-activitybar: 56px;
   --w-sidebar: 260px;
   --w-sftp: 380px;
-  --h-titlebar: 36px;
+  --h-titlebar: 40px;
   --h-tab: 36px;
-  --h-row-tree: 28px;
+  --h-row-tree: 30px;
   --h-row-file: 26px;
   --h-drawer: 200px;
-  --h-statusbar: 24px;
+  --h-statusbar: 22px;
 
   /* ---------- 终端（浅色） ---------- */
   --term-bg: #fcfdff;

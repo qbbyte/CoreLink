@@ -9,6 +9,7 @@ import { sessionDelete, sessionList, sessionUpsert } from "../api/session";
 import { sshDisconnect } from "../api/ssh";
 import type { ConnStatus, SessionMeta } from "../types";
 import { deleteCredential } from "./credential";
+import { pushLog } from "./eventlog";
 import { resetSftp, syncSftp } from "./sftp";
 import { store } from "./state";
 import { clearSysStats } from "./sysmon";
@@ -58,6 +59,8 @@ export function openSession(s: SessionMeta) {
   }
   store.activeTab = s.id;
   store.activeId = s.id;
+  // 从主机库点进来就切回终端视图，否则打开的标签还在后台看不见
+  store.ui.workView = "terminal";
   syncActiveConn();
   syncSftp();
 }
@@ -87,9 +90,11 @@ export function setTabSession(id: string, sessionId: string, banner: string) {
     store.conn.sessionId = sessionId;
     store.conn.banner = banner;
   }
+  pushLog("info", "连接", `${sessionName(id)} 已连接${banner ? ` · ${banner}` : ""}`);
 }
 
 export function clearTabSession(id: string) {
+  const wasOnline = !!store.conns[id]?.sessionId;
   if (store.conns[id]) {
     store.conns[id].sessionId = "";
     store.conns[id].banner = "";
@@ -100,6 +105,12 @@ export function clearTabSession(id: string) {
     store.conn.banner = "";
     resetSftp();
   }
+  // 只记真正断掉的，避免未连上就关标签也刷一行
+  if (wasOnline) pushLog("info", "连接", `${sessionName(id)} 已断开`);
+}
+
+function sessionName(tabId: string) {
+  return store.tabs.find((t) => t.id === tabId)?.name ?? "会话";
 }
 
 export function selectTab(id: string) {
@@ -111,9 +122,40 @@ export function selectTab(id: string) {
   clearSysStats();
 }
 
+// ---------------------------------------------------------------- 分屏
+
+/** 分屏第二块终端的连接键：不占 `tabs`，但能单独记自己的连接状态 */
+export function splitPaneId(tabId: string) {
+  return `${tabId}#split`;
+}
+
+export function splitOf(tabId: string): "row" | "col" | undefined {
+  return store.splits[tabId];
+}
+
+/** 点同一个方向两次收起分屏，点另一个方向则换方向 */
+export function toggleSplit(tabId: string, dir: "row" | "col") {
+  const cur = store.splits[tabId];
+  if (cur === dir) {
+    delete store.splits[tabId];
+    return;
+  }
+  // 从"没有分屏"变出来时清掉旧的连接状态；换方向则保留那块正在跑的连接
+  if (!cur) delete store.conns[splitPaneId(tabId)];
+  store.splits[tabId] = dir;
+}
+
+export function closeSplit(tabId: string) {
+  if (!store.splits[tabId]) return;
+  delete store.splits[tabId];
+  delete store.conns[splitPaneId(tabId)];
+}
+
 export function closeTab(id: string) {
   const i = store.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
+  // 分屏的第二块随标签一起消失，它的 TerminalView 卸载时会自己断开连接
+  closeSplit(id);
   // 关标签必须断连接，否则后台的 pty 与 sftp 通道会一直挂着
   const sid = store.conns[id]?.sessionId;
   if (sid) sshDisconnect(sid).catch(() => {});

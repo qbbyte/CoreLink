@@ -21,11 +21,16 @@ export * from "./ui";
 export * from "./session";
 export * from "./sftp";
 export * from "./forward";
+export * from "./broadcast";
 export * from "./sysmon";
+export * from "./logtail";
 export * from "./ports";
 export * from "./transfer";
 export * from "./credential";
 export * from "./format";
+export * from "./history";
+export * from "./cmdDict";
+export * from "./batch";
 
 export type {
   ConnStatus,

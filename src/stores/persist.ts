@@ -5,12 +5,13 @@
  * 两边都只依赖这里，方向单一。
  */
 
-import type { TermFont, TermTheme } from "../types";
+import type { Snippet, TermFont, TermTheme } from "../types";
 
 const KEY_FONT = "coreterm.termFont";
 const KEY_THEME = "coreterm.termTheme";
 const KEY_SCRIPT = "coreterm.loginScript";
 const KEY_CLEAR = "coreterm.loginScriptClear";
+const KEY_SUGGEST = "coreterm.autoSuggest";
 
 /**
  * 旧版「冒号风格」模板（`\u@\h:` + 绿色）已下线：命中这条特征就当作空脚本，
@@ -92,6 +93,141 @@ export function readLoginClear(): boolean {
 export function writeLoginClear(on: boolean) {
   try {
     localStorage.setItem(KEY_CLEAR, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
+
+/** 命令联想：默认开，只有显式存了 "0" 才关 */
+export function readAutoSuggest(): boolean {
+  try {
+    return localStorage.getItem(KEY_SUGGEST) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function writeAutoSuggest(on: boolean) {
+  try {
+    localStorage.setItem(KEY_SUGGEST, on ? "1" : "0");
+  } catch {
+    // 忽略
+  }
+}
+
+// ---------------------------------------------------------------- 快捷命令
+
+const KEY_SNIPPETS = "coreterm.snippets";
+
+/**
+ * 读快捷命令。逐条校验字段类型 —— localStorage 是用户可编辑的，
+ * 一条脏数据不该让整个面板打不开。
+ */
+export function readSnippets(): Snippet[] {
+  try {
+    const raw = localStorage.getItem(KEY_SNIPPETS);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item): Snippet[] => {
+      if (typeof item !== "object" || item === null) return [];
+      const { id, name, command } = item as Partial<Snippet>;
+      if (typeof id !== "string" || typeof command !== "string") return [];
+      return [{ id, name: typeof name === "string" && name ? name : command, command }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function writeSnippets(list: Snippet[]) {
+  try {
+    localStorage.setItem(KEY_SNIPPETS, JSON.stringify(list));
+  } catch {
+    // 忽略
+  }
+}
+
+// ---------------------------------------------------------------- 命令历史
+
+const KEY_HISTORY = "coreterm.cmdHistory";
+/** 只留最近这么多条；再多既占地方也没人往下翻 */
+export const HISTORY_LIMIT = 200;
+
+/**
+ * 读命令历史。和快捷命令一样逐条校验 —— 这个 key 用户也能手改。
+ */
+export function readHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(KEY_HISTORY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+      .slice(0, HISTORY_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function writeHistory(list: string[]) {
+  try {
+    localStorage.setItem(KEY_HISTORY, JSON.stringify(list.slice(0, HISTORY_LIMIT)));
+  } catch {
+    // 忽略
+  }
+}
+
+// ---------------------------------------------------------------- 转发收藏
+
+const KEY_FORWARD_BOOKMARKS = "coreterm.forwardBookmarks";
+
+/**
+ * 全局转发书签。与「存到会话」的区别：它不属于任何一台主机，
+ * 勾了「连上就开」之后，任何连接建立时都会尝试开一次。
+ */
+export interface ForwardBookmark {
+  kind: "local" | "dynamic" | "remote";
+  bindHost: string;
+  bindPort: number;
+  destHost: string;
+  destPort: number;
+  /** 连接建立后自动开启 */
+  auto: boolean;
+}
+
+export function readForwardBookmarks(): ForwardBookmark[] {
+  try {
+    const raw = localStorage.getItem(KEY_FORWARD_BOOKMARKS);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item): ForwardBookmark[] => {
+      if (typeof item !== "object" || item === null) return [];
+      const b = item as Partial<ForwardBookmark>;
+      const kind = b.kind;
+      if (kind !== "local" && kind !== "dynamic" && kind !== "remote") return [];
+      if (typeof b.bindPort !== "number") return [];
+      return [
+        {
+          kind,
+          bindHost: typeof b.bindHost === "string" && b.bindHost ? b.bindHost : "127.0.0.1",
+          bindPort: b.bindPort,
+          destHost: typeof b.destHost === "string" ? b.destHost : "",
+          destPort: typeof b.destPort === "number" ? b.destPort : 0,
+          auto: b.auto === true,
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function writeForwardBookmarks(list: ForwardBookmark[]) {
+  try {
+    localStorage.setItem(KEY_FORWARD_BOOKMARKS, JSON.stringify(list));
   } catch {
     // 忽略
   }

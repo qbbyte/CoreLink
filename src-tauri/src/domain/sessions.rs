@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+use super::ssh::forward::ForwardRule;
+use super::ssh::ProxySpec;
 use crate::config::{APP_DIR, SESSIONS_FILE};
 use crate::error::{AppError, AppResult};
 
@@ -24,6 +26,15 @@ pub struct SessionMeta {
     /// 私钥认证时的私钥文件路径
     #[serde(default)]
     pub key_path: String,
+    /// 连接途径（SOCKS5 代理 / 跳板机）；`None` 与 `Direct` 等价。
+    ///
+    /// 跳板机密码与私钥口令属于凭据，写入前会被清空，只保留 `savePassword` 布尔。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxySpec>,
+    /// 连接建立后自动开启的转发规则；`id` 只是 `sessions.json` 里的稳定标识，
+    /// 真正启动时后端会重新分配
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forwards: Vec<ForwardRule>,
 }
 
 fn default_auth() -> String {
@@ -79,6 +90,7 @@ pub(crate) fn upsert(meta: SessionMeta) -> AppResult<Vec<SessionMeta>> {
     meta.host = meta.host.trim().to_string();
     meta.user = meta.user.trim().to_string();
     meta.group = meta.group.trim().to_string();
+    strip_secrets(&mut meta);
 
     if meta.name.is_empty() {
         return Err("会话名称不能为空".into());
@@ -102,6 +114,27 @@ pub(crate) fn upsert(meta: SessionMeta) -> AppResult<Vec<SessionMeta>> {
     }
     write_all(&list)?;
     Ok(list)
+}
+
+/// 凭据不落盘：跳板机密码永远清空、私钥口令同理（与 `savePassword` 配合，
+/// 密码本身只存在系统凭据库里）。顺带把 `Direct` 归一成 `None`，
+/// 免得配置文件里多一层没有意义的 `{"kind":"direct"}`。
+fn strip_secrets(meta: &mut SessionMeta) {
+    if matches!(meta.proxy, Some(ProxySpec::Direct)) {
+        meta.proxy = None;
+        return;
+    }
+    if let Some(ProxySpec::Jump {
+        password,
+        key_passphrase,
+        ..
+    }) = meta.proxy.as_mut()
+    {
+        password.clear();
+        if key_passphrase.as_deref().is_some_and(|p| !p.is_empty()) {
+            *key_passphrase = None;
+        }
+    }
 }
 
 /// 删除指定会话，返回剩余列表。

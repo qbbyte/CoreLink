@@ -112,9 +112,7 @@ const sysHint = computed(() => {
   height: var(--h-statusbar);
   padding: 0 var(--pad-panel-x);
   border-top: 1px solid var(--c-border-subtle);
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: var(--c-bg-surface);
   font-size: var(--fs-11);
   color: var(--c-text-secondary);
 }

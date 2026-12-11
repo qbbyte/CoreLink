@@ -1,7 +1,8 @@
 //! 会话配置的读写命令。
 
-use crate::error::AppResult;
 use crate::domain::sessions::{self, SessionMeta};
+use crate::domain::ssh_config::{self, ScanResult};
+use crate::error::AppResult;
 
 /// 读取全部会话。
 #[tauri::command]
@@ -25,4 +26,12 @@ pub fn session_delete(id: String) -> AppResult<Vec<SessionMeta>> {
 #[tauri::command]
 pub fn sessions_path() -> String {
     sessions::file_path_string()
+}
+
+/// 扫描 `~/.ssh/config`，返回可导入的主机候选与解析警告。
+///
+/// 只读不写：真正的写入由前端逐条走 `session_upsert`，用户可以只勾选一部分。
+#[tauri::command]
+pub fn ssh_config_scan() -> ScanResult {
+    ssh_config::scan()
 }

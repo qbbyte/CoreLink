@@ -5,8 +5,8 @@
  */
 
 import { computed } from "vue";
-import { ChevronRight, Moon, Sun, Type } from "lucide-vue-next";
-import { FONT_CHOICES, setTermFont, setTermTheme, store } from "../../store";
+import { ChevronRight, Moon, Sparkles, Sun, Type } from "lucide-vue-next";
+import { FONT_CHOICES, setAutoSuggest, setTermFont, setTermTheme, store } from "../../store";
 
 const isDark = computed(() => store.ui.termTheme === "dark");
 
@@ -70,6 +70,23 @@ function toggleTheme() {
         :value="store.ui.termFont.size"
         @input="setTermFont({ size: Number(($event.target as HTMLInputElement).value) })"
       />
+    </div>
+
+    <div class="srow">
+      <span class="sico">
+        <Sparkles :size="12" :stroke-width="1.5" />
+      </span>
+      <span class="slabel">命令联想</span>
+      <span class="sval">按历史补灰字 · → 接受</span>
+      <button
+        class="switch"
+        :class="{ on: store.ui.autoSuggest }"
+        role="switch"
+        :aria-checked="store.ui.autoSuggest"
+        @click="setAutoSuggest(!store.ui.autoSuggest)"
+      >
+        <i></i>
+      </button>
     </div>
   </div>
 

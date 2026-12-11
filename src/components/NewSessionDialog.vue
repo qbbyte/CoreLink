@@ -20,7 +20,7 @@ const form = ref({
   port: 22,
   user: "root",
   savePassword: false,
-  authType: "password" as "password" | "key",
+  authType: "password" as "password" | "key" | "agent",
   keyPath: "",
   proxyKind: "direct" as ProxyKind,
   proxyHost: "",
@@ -108,7 +108,7 @@ watch(
       port: e.port,
       user: e.user,
       savePassword: !!e.savePassword,
-      authType: e.authType === "key" ? "key" : "password",
+      authType: e.authType ?? "password",
       keyPath: e.keyPath ?? "",
       proxyKind: proxy?.kind === "socks5" ? "socks5" : proxy?.kind === "jump" ? "jump" : "direct",
       proxyHost: proxy && proxy.kind !== "direct" ? proxy.host : "",
@@ -188,14 +188,22 @@ async function submit() {
       </div>
 
       <div class="dlg-body">
-        <label class="field">
-          <span class="label">名称</span>
-          <input v-model="form.name" class="input" placeholder="例如 web-server-01" spellcheck="false" />
-        </label>
-        <label class="field">
-          <span class="label">分组</span>
-          <input v-model="form.group" class="input" placeholder="例如 生产环境（可留空）" spellcheck="false" />
-        </label>
+        <!-- 名称与分组并排：设计稿里对话框是两列栅格，不把每项都占满一行 -->
+        <div class="row">
+          <label class="field grow">
+            <span class="label">名称</span>
+            <input v-model="form.name" class="input" placeholder="例如 web-server-01" spellcheck="false" />
+          </label>
+          <label class="field grow">
+            <span class="label">分组</span>
+            <input
+              v-model="form.group"
+              class="input"
+              placeholder="例如 生产环境（可留空）"
+              spellcheck="false"
+            />
+          </label>
+        </div>
         <div class="row">
           <label class="field grow">
             <span class="label">主机</span>
@@ -330,8 +338,17 @@ async function submit() {
             <button :class="{ on: form.authType === 'key' }" @click="form.authType = 'key'">
               私钥
             </button>
+            <button :class="{ on: form.authType === 'agent' }" @click="form.authType = 'agent'">
+              ssh-agent
+            </button>
           </div>
         </div>
+
+        <p v-if="form.authType === 'agent'" class="note">
+          由系统 ssh-agent 提供密钥，连接时依次尝试它里面的身份。Windows 需先启动「OpenSSH
+          Authentication Agent」服务并 <code>ssh-add</code>；macOS / Linux 用 ssh-agent 或
+          1Password 这类兼容 agent。
+        </p>
 
         <label v-if="form.authType === 'key'" class="field">
           <span class="label">私钥文件</span>
@@ -359,8 +376,11 @@ async function submit() {
             不勾选则每次连接都要输入密码。勾选后密码交给 Windows 凭据管理器托管，不会写进
             sessions.json。
           </template>
-          <template v-else>
+          <template v-else-if="form.authType === 'key'">
             私钥口令（如果有）在连接时输入，不落盘。若服务器禁用了密码登录，用这种方式才能进。
+          </template>
+          <template v-else>
+            私钥和口令都由 agent 保管，应用里不留任何私钥副本。
           </template>
         </p>
       </div>

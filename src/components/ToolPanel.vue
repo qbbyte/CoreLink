@@ -1,0 +1,213 @@
+<script setup lang="ts">
+/**
+ * 右侧工具面板：文件 / 监控 / 转发 / 传输 / 端口 共用一列。
+ *
+ * 为什么不再用底部抽屉：抽屉一展开就吃掉工作区整行高度，终端只剩十来行；
+ * 挪到右侧竖排后，终端高度不受影响，几个页面也不会同时出现在一屏里互相挤。
+ * 转发原本是个模态框，盖住终端才能配规则，收进页签后配规则时终端还看得见。
+ */
+
+import { computed, markRaw } from "vue";
+import {
+  ArrowDownUp,
+  ArrowRightLeft,
+  ChevronRight,
+  FileClock,
+  FolderTree,
+  Gauge,
+  Network,
+  ScrollText,
+} from "lucide-vue-next";
+
+import { store } from "../store";
+import PortPanel from "./ports/PortPanel.vue";
+import ForwardDialog from "./sftp/ForwardDialog.vue";
+import SftpPane from "./SftpPane.vue";
+import SysPanel from "./sys/SysPanel.vue";
+import TransferDrawer from "./TransferDrawer.vue";
+import LogPanel from "./logs/LogPanel.vue";
+import ServerLogPanel from "./logs/ServerLogPanel.vue";
+
+const tab = computed(() => store.ui.toolTab);
+
+/**
+ * 前三页与设计稿一致（文件 / 监控 / 转发 / 日志），传输与端口排在后面。
+ * 每页带一个图标，面板被拖窄时文字换成图标 —— 六个中文页签在 280px 里
+ * 只能靠横向滚动，图标则一屏放得下，腾出的空间都留给内容。
+ */
+const tabs = [
+  { key: "files", label: "文件", icon: markRaw(FolderTree) },
+  { key: "sys", label: "监控", icon: markRaw(Gauge) },
+  { key: "forward", label: "转发", icon: markRaw(ArrowRightLeft) },
+  { key: "svclog", label: "服务日志", icon: markRaw(FileClock) },
+  { key: "log", label: "日志", icon: markRaw(ScrollText) },
+  { key: "transfer", label: "传输", icon: markRaw(ArrowDownUp) },
+  { key: "ports", label: "端口", icon: markRaw(Network) },
+] as const;
+
+const running = computed(
+  () => store.transfers.filter((t) => t.status === "running").length
+);
+const forwarding = computed(() => store.forwards.length);
+</script>
+
+<template>
+  <section class="panel tool">
+    <div class="tool-tabs">
+      <button
+        v-for="t in tabs"
+        :key="t.key"
+        class="tab"
+        :class="{ on: tab === t.key }"
+        :title="t.label"
+        :aria-label="t.label"
+        @click="store.ui.toolTab = t.key"
+      >
+        <component :is="t.icon" class="tab-icon" :size="15" :stroke-width="1.5" />
+        <span class="tab-label">{{ t.label }}</span>
+        <span v-if="t.key === 'transfer' && running" class="badge tabular">{{ running }}</span>
+        <span v-else-if="t.key === 'forward' && forwarding" class="badge tabular">{{
+          forwarding
+        }}</span>
+      </button>
+      <span class="grow"></span>
+      <button class="fold" title="收起面板（Ctrl+J）" @click="store.ui.toolOpen = false">
+        <ChevronRight :size="13" :stroke-width="1.5" />
+      </button>
+    </div>
+
+    <SftpPane v-if="tab === 'files'" class="tool-body" />
+    <SysPanel v-else-if="tab === 'sys'" class="tool-body" />
+    <ForwardDialog v-else-if="tab === 'forward'" class="tool-body" embedded />
+    <ServerLogPanel v-else-if="tab === 'svclog'" class="tool-body" />
+    <LogPanel v-else-if="tab === 'log'" class="tool-body" />
+    <TransferDrawer v-else-if="tab === 'transfer'" class="tool-body" embedded />
+    <PortPanel v-else class="tool-body" />
+  </section>
+</template>
+
+<style scoped>
+.tool {
+  min-width: 0;
+  /* 六页签 + 窄面板：让溢出留在面板里，不要顶到窗口外面 */
+  overflow: hidden;
+  /* 圆角与描边交给外层 .area-tool 卡片，这里不再自己画左边线 */
+  container-type: inline-size;
+  container-name: toolpanel;
+}
+
+.tool-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 38px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--c-border-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tool-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+  color: var(--c-text-tertiary);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.tab:hover {
+  color: var(--c-text-primary);
+  background: var(--c-bg-hover);
+}
+
+/* 图标默认不出现：宽面板保持设计稿那种纯文字页签 */
+.tab-icon {
+  display: none;
+  flex: 0 0 auto;
+}
+.tab-label {
+  display: inline-block;
+}
+
+/* 选中态用圆角胶囊，比下划线更接近 VS Code 页签的手感 */
+.on,
+.on:hover {
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+
+.badge {
+  height: 14px;
+  min-width: 14px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-xs);
+  color: var(--c-text-tertiary);
+}
+.fold:hover {
+  background: var(--c-bg-hover);
+  color: var(--c-text-primary);
+}
+
+/* 四个页面高度撑满、内部各自滚动；类名不叫 .pane，避开终端的绝对定位命名空间 */
+.tool-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 0;
+}
+
+/* 窄面板（约 460px 以下）：文字换图标，badge 挪到右上角当角标，六个页签一屏放得下 */
+@container toolpanel (max-width: 460px) {
+  .tab {
+    justify-content: center;
+    width: 30px;
+    padding: 0;
+    gap: 0;
+  }
+  .tab-label {
+    display: none;
+  }
+  .tab-icon {
+    display: block;
+  }
+  .on::after {
+    left: 4px;
+    right: 4px;
+  }
+  .badge {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    height: 11px;
+    min-width: 11px;
+    padding: 0 3px;
+    font-size: 9px;
+    border-radius: 6px;
+    line-height: 11px;
+  }
+}
+</style>

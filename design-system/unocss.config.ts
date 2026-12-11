@@ -1,4 +1,3 @@
-import type { UserConfig } from "unocss";
 import { defineConfig, presetUno, presetAttributify } from "unocss";
 
 /**
@@ -67,7 +66,6 @@ export default defineConfig({
   shortcuts: {
     /* 布局 */
     "app-shell": "h-screen w-screen overflow-hidden font-ui text-13 text-text-primary",
-    "activity-bar": "w-48px shrink-0 flex flex-col items-center py-2 gap-1",
     "sidebar": "w-260px shrink-0 flex flex-col overflow-hidden",
     "work-area": "flex-1 min-w-0 flex flex-col overflow-hidden",
     "sftp-pane": "w-380px shrink-0 flex flex-col overflow-hidden",
