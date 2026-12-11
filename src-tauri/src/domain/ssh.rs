@@ -10,11 +10,15 @@ use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use russh::client;
+use russh::client::Msg;
+use russh::keys::agent::client::AgentClient;
 use russh::keys::{load_secret_key, HashAlg, PrivateKeyWithHashAlg, PublicKey};
 use russh::ChannelMsg;
+use russh::Signer;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, RwLock};
 use tokio::time::timeout;
 
 use crate::config::{
@@ -44,12 +48,19 @@ struct KeyOutcome {
     stored_fingerprint: String,
 }
 
+/// 远端转发表：服务端替我们监听的端口 → 本机目标地址。
+///
+/// 通道是在 `Handler` 回调里被服务端推过来的，那里拿不到 `SshState`，
+/// 所以这张表用 `Arc` 同时交给 `ClientHandler` 和 `SshState` 持有。
+pub(crate) type RemoteTargets = Arc<Mutex<HashMap<u32, (String, u16)>>>;
+
 /// TOFU 校验器：已知且一致 → 放行；已知但不一致 → 阻断；未知 → 阻断并回传指纹，等用户确认。
 pub struct ClientHandler {
     hostkey: String,
     known_path: PathBuf,
     accept_fingerprint: Option<String>,
     outcome: Arc<Mutex<Option<KeyOutcome>>>,
+    remote: RemoteTargets,
 }
 
 impl client::Handler for ClientHandler {
@@ -97,6 +108,35 @@ impl client::Handler for ClientHandler {
 
         Ok(allowed)
     }
+
+    /// 服务端在 `-R` 监听的端口上收到连接，把通道推过来：按端口查本机目标并接管。
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let target = self
+            .remote
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&connected_port).cloned());
+        // 表里没有说明规则刚被停掉，直接丢掉这条通道即可
+        let Some((host, port)) = target else {
+            return Ok(());
+        };
+        tokio::spawn(async move {
+            let Ok(mut sock) = TcpStream::connect((host.as_str(), port)).await else {
+                return;
+            };
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut stream, &mut sock).await;
+        });
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------- 数据模型
@@ -116,6 +156,9 @@ pub struct ConnectOpts {
     /// 私钥口令（加密私钥才需要）
     #[serde(default)]
     pub key_passphrase: Option<String>,
+    /// 用系统 ssh-agent 认证；打开后忽略密码与私钥路径
+    #[serde(default)]
+    pub use_agent: bool,
     /// 用户已确认过的主机指纹；第二次连接时回传，用于把公钥写入 `known_hosts`。
     #[serde(default)]
     pub accept_fingerprint: Option<String>,
@@ -131,8 +174,15 @@ pub struct ConnectOpts {
 }
 
 /// 连接途径。三种形态共用一套握手与认证，只是底层字节流的来源不同。
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+///
+/// `rename_all_fields` 不能省：enum 上的 `rename_all` 只改变体名，
+/// 字段仍按 Rust 命名输出，前端发的 `keyPath` 会被静默忽略。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
 pub enum ProxySpec {
     /// 直连（显式写出来的默认值）
     Direct,
@@ -150,6 +200,9 @@ pub enum ProxySpec {
         key_path: Option<String>,
         #[serde(default)]
         key_passphrase: Option<String>,
+        /// 是否把跳板机密码存入系统凭据库（密码本身不落 sessions.json）
+        #[serde(default)]
+        save_password: bool,
     },
 }
 
@@ -186,6 +239,8 @@ pub struct SshState {
     pub(crate) sftp: Mutex<HashMap<String, sftp::Slot>>,
     /// 端口转发：外层 key 是会话 id，内层是转发 id
     pub(crate) forwards: Mutex<HashMap<String, HashMap<String, forward::ForwardEntry>>>,
+    /// `-R` 的端口映射，与 `ClientHandler` 持有同一个 `Arc`，回调里靠它找本地目标
+    pub(crate) remotes: Mutex<HashMap<String, RemoteTargets>>,
     /// 资源监控的上次样本：CPU 与网卡是累计量，要靠前后两次做差才能得到占比与速率
     pub(crate) sysmon: Mutex<HashMap<String, Prev>>,
     known_path: PathBuf,
@@ -193,8 +248,9 @@ pub struct SshState {
 
 pub(crate) struct SessionEntry {
     tx: mpsc::Sender<Cmd>,
-    /// 转发通道要用它开 `direct-tcpip`，所以连接句柄必须跟着会话一起活着
-    handle: Arc<client::Handle<ClientHandler>>,
+    /// 转发通道要用它开 `direct-tcpip`，所以连接句柄必须跟着会话一起活着。
+    /// 用 `RwLock` 是因为 `-R` 的 `tcpip_forward` 要 `&mut`，其余调用都是 `&self`，读锁之间可并发。
+    handle: Arc<RwLock<client::Handle<ClientHandler>>>,
 }
 
 impl Default for SshState {
@@ -203,6 +259,7 @@ impl Default for SshState {
             sessions: Mutex::new(HashMap::new()),
             sftp: Mutex::new(HashMap::new()),
             forwards: Mutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
             sysmon: Mutex::new(HashMap::new()),
             known_path: known_hosts::default_path(),
         }
@@ -236,7 +293,10 @@ impl SshState {
     }
 
     /// 取会话对应的连接句柄，端口转发靠它在同一条连接上开通道。
-    pub(crate) fn handle(&self, id: &str) -> AppResult<Arc<client::Handle<ClientHandler>>> {
+    pub(crate) fn handle(
+        &self,
+        id: &str,
+    ) -> AppResult<Arc<RwLock<client::Handle<ClientHandler>>>> {
         self.sessions
             .lock()
             .map_err(|_| AppError::other("会话表锁定失败"))?
@@ -260,8 +320,8 @@ impl SshState {
         })
     }
 
-    /// 停掉一条转发：从表里取出来 drop，监听循环随即退出、端口释放。
-    pub(crate) fn stop_forward(&self, forward_id: &str) -> AppResult<()> {
+    /// 取出一条转发：本地监听随 entry 一起停，远程监听的取消交给调用方（需要 async）。
+    pub(crate) fn take_forward(&self, forward_id: &str) -> AppResult<forward::ForwardEntry> {
         let mut map = self
             .forwards
             .lock()
@@ -273,13 +333,7 @@ impl SshState {
                 break;
             }
         }
-        match found {
-            Some(entry) => {
-                entry.stop();
-                Ok(())
-            }
-            None => Err(AppError::other("该转发不存在或已停止")),
-        }
+        found.ok_or_else(|| AppError::other("该转发不存在或已停止"))
     }
 
     pub(crate) fn list_forwards(&self, session_id: &str) -> Vec<forward::ForwardRule> {
@@ -298,9 +352,31 @@ impl SshState {
         if let Ok(mut map) = self.forwards.lock() {
             if let Some(group) = map.remove(session_id) {
                 for (_, entry) in group {
-                    entry.stop();
+                    entry.stop_local();
                 }
             }
+        }
+    }
+
+    /// 连接建立时把本次连接专用的远端转发表挂到会话上。
+    pub(crate) fn set_remotes(&self, session_id: &str, targets: RemoteTargets) {
+        if let Ok(mut map) = self.remotes.lock() {
+            map.insert(session_id.to_string(), targets);
+        }
+    }
+
+    pub(crate) fn remotes_of(&self, session_id: &str) -> AppResult<RemoteTargets> {
+        self.remotes
+            .lock()
+            .map_err(|_| AppError::other("远端转发表锁定失败"))?
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| AppError::not_connected("会话不存在或已关闭"))
+    }
+
+    pub(crate) fn drop_remotes(&self, session_id: &str) {
+        if let Ok(mut map) = self.remotes.lock() {
+            map.remove(session_id);
         }
     }
 
@@ -341,12 +417,14 @@ fn handler_for(
     port: u16,
     accept_fingerprint: Option<String>,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
 ) -> ClientHandler {
     ClientHandler {
         hostkey: known_hosts::host_key(host, port),
         known_path: state.known_path.clone(),
         accept_fingerprint,
         outcome: outcome.clone(),
+        remote: remote.clone(),
     }
 }
 
@@ -394,8 +472,9 @@ async fn open_direct(
     port: u16,
     accept_fingerprint: Option<String>,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
-    let handler = handler_for(state, host, port, accept_fingerprint, outcome);
+    let handler = handler_for(state, host, port, accept_fingerprint, outcome, remote);
     let addr = (host.to_string(), port);
     match tokio::time::timeout(
         CONNECT_TIMEOUT,
@@ -416,12 +495,13 @@ async fn open_via_stream<R>(
     port: u16,
     accept_fingerprint: Option<String>,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
     stream: R,
 ) -> AppResult<client::Handle<ClientHandler>>
 where
     R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let handler = handler_for(state, host, port, accept_fingerprint, outcome);
+    let handler = handler_for(state, host, port, accept_fingerprint, outcome, remote);
     match tokio::time::timeout(
         CONNECT_TIMEOUT,
         client::connect_stream(client_config(), stream, handler),
@@ -439,6 +519,7 @@ async fn open_any(
     state: &SshState,
     opts: &ConnectOpts,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
     match opts.proxy.as_ref() {
         None | Some(ProxySpec::Direct) => {
@@ -448,6 +529,7 @@ async fn open_any(
                 opts.port,
                 opts.accept_fingerprint.clone(),
                 outcome,
+                remote,
             )
             .await
         }
@@ -459,11 +541,12 @@ async fn open_any(
                 opts.port,
                 opts.accept_fingerprint.clone(),
                 outcome,
+                remote,
                 stream,
             )
             .await
         }
-        Some(ProxySpec::Jump { .. }) => open_via_jump(state, opts, outcome).await,
+        Some(ProxySpec::Jump { .. }) => open_via_jump(state, opts, outcome, remote).await,
     }
 }
 
@@ -472,6 +555,7 @@ async fn open_via_jump(
     state: &SshState,
     opts: &ConnectOpts,
     outcome: &Arc<Mutex<Option<KeyOutcome>>>,
+    remote: &RemoteTargets,
 ) -> AppResult<client::Handle<ClientHandler>> {
     let Some(ProxySpec::Jump {
         host,
@@ -480,13 +564,14 @@ async fn open_via_jump(
         password,
         key_path,
         key_passphrase,
+        ..
     }) = opts.proxy.as_ref()
     else {
         return Err(AppError::other("内部错误：跳板机参数缺失"));
     };
 
     let mut jump =
-        open_direct(state, host, *port, opts.accept_fingerprint.clone(), outcome).await?;
+        open_direct(state, host, *port, opts.accept_fingerprint.clone(), outcome, remote).await?;
     let jump_opts = ConnectOpts {
         host: host.clone(),
         port: *port,
@@ -497,6 +582,7 @@ async fn open_via_jump(
         accept_fingerprint: opts.accept_fingerprint.clone(),
         cols: opts.cols,
         rows: opts.rows,
+        use_agent: opts.use_agent,
         proxy: None,
     };
     authenticate(&mut jump, &jump_opts)
@@ -520,16 +606,21 @@ async fn open_via_jump(
         opts.port,
         opts.accept_fingerprint.clone(),
         outcome,
+        remote,
         channel.into_stream(),
     )
     .await
 }
 
-/// 认证阶段：有私钥路径走公钥，否则回落到密码。
+/// 认证阶段：走 agent、私钥，最后回落到密码。
 async fn authenticate(
     handle: &mut client::Handle<ClientHandler>,
     opts: &ConnectOpts,
 ) -> AppResult<()> {
+    if opts.use_agent {
+        return authenticate_agent(handle, opts).await;
+    }
+
     let key_path = opts
         .key_path
         .as_deref()
@@ -579,6 +670,72 @@ async fn authenticate(
     }))
 }
 
+/// Windows 上 OpenSSH 的 agent 监听在这个命名管道上。
+#[cfg(windows)]
+const AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// 用系统 ssh-agent 认证：把 agent 里的身份逐个试一遍，命中即停。
+///
+/// 私钥和口令都由 agent 保管，这里两者都不需要 —— 这也是「不想每次敲口令」
+/// 最实用的解法。
+async fn authenticate_agent(
+    handle: &mut client::Handle<ClientHandler>,
+    opts: &ConnectOpts,
+) -> AppResult<()> {
+    #[cfg(unix)]
+    {
+        let mut agent = AgentClient::connect_env().await.map_err(|e| {
+            AppError::other(format!(
+                "连接 ssh-agent 失败：{e}（确认 SSH_AUTH_SOCK 已设置、agent 正在运行）"
+            ))
+        })?;
+        let keys = agent
+            .request_identities()
+            .await
+            .map_err(|e| AppError::other(format!("读取 ssh-agent 身份失败：{e}")))?;
+        try_agent_keys(handle, &opts.user, keys, &mut agent).await
+    }
+    #[cfg(windows)]
+    {
+        let mut agent = AgentClient::connect_named_pipe(AGENT_PIPE)
+            .await
+            .map_err(|e| {
+                AppError::other(format!(
+                    "连接 ssh-agent 失败：{e}（确认「OpenSSH Authentication Agent」服务已启动）"
+                ))
+            })?;
+        let keys = agent
+            .request_identities()
+            .await
+            .map_err(|e| AppError::other(format!("读取 ssh-agent 身份失败：{e}")))?;
+        try_agent_keys(handle, &opts.user, keys, &mut agent).await
+    }
+}
+
+async fn try_agent_keys<S: Signer>(
+    handle: &mut client::Handle<ClientHandler>,
+    user: &str,
+    keys: Vec<PublicKey>,
+    agent: &mut S,
+) -> AppResult<()> {
+    if keys.is_empty() {
+        return Err("ssh-agent 里没有身份：先 ssh-add 一把私钥再连".into());
+    }
+    let total = keys.len();
+    for key in keys {
+        // 某把身份的签名算法不被服务端接受时换下一把，而不是整体失败
+        if let Ok(res) = handle
+            .authenticate_publickey_with(user.to_string(), key, None, agent)
+            .await
+        {
+            if res.success() {
+                return Ok(());
+            }
+        }
+    }
+    Err(format!("ssh-agent 的 {total} 把身份都被拒绝：确认对应公钥已在 authorized_keys 里").into())
+}
+
 // ---------------------------------------------------------------- 命令
 
 /// 在会话上开一个 `exec` 通道跑一条命令，把输出收集成字符串。
@@ -597,10 +754,12 @@ pub(crate) async fn exec_collect(
     deadline: Duration,
 ) -> AppResult<String> {
     let handle = state.handle(id)?;
-    let mut channel = handle
-        .channel_open_session()
-        .await
-        .map_err(|e| AppError::other(format!("打开命令通道失败：{e}")))?;
+    let mut channel = {
+        let h = handle.read().await;
+        h.channel_open_session()
+            .await
+            .map_err(|e| AppError::other(format!("打开命令通道失败：{e}")))?
+    };
 
     channel
         .exec(true, cmd)
@@ -630,6 +789,84 @@ pub(crate) async fn exec_collect(
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// 一次性的 `exec` 结果。批量执行要区分正常输出与报错、还要看远端退出码，
+/// 所以 stdout / stderr 分开收，不像 `exec_collect` 那样混成一个字符串。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecOutput {
+    pub stdout: String,
+    pub stderr: String,
+    /// 远端 shell 给的退出码；通道没回 `ExitStatus` 时为 -1
+    pub exit_code: i32,
+}
+
+/// 建一条一次性连接、跑一条命令、收完输出就断开。
+///
+/// 与 `connect` 的区别：不申请 PTY、不起 shell、不登记进会话表 —— 批量执行
+/// 可能同时摸十几台机器，每台都占一个标签没有意义，用完即弃。
+///
+/// 主机密钥仍然照常校验：未知或变更直接报错，不让"批量执行"变成绕过 TOFU 的口子。
+pub(crate) async fn exec_once(
+    state: &SshState,
+    opts: &ConnectOpts,
+    cmd: &str,
+    deadline: Duration,
+) -> AppResult<ExecOutput> {
+    let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
+    let remotes: RemoteTargets = Arc::new(Mutex::new(HashMap::new()));
+    let mut handle = open_any(state, opts, &outcome, &remotes).await?;
+    authenticate(&mut handle, opts).await?;
+
+    let mut channel = handle
+        .channel_open_session()
+        .await
+        .map_err(|e| AppError::other(format!("打开命令通道失败：{e}")))?;
+    channel
+        .exec(true, cmd)
+        .await
+        .map_err(|e| AppError::other(format!("执行远端命令失败：{e}")))?;
+
+    let mut stdout: Vec<u8> = Vec::with_capacity(4 * 1024);
+    let mut stderr: Vec<u8> = Vec::with_capacity(1024);
+    let mut exit_code: i32 = -1;
+
+    let collect = async {
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => {
+                    stdout.extend_from_slice(&data);
+                    if stdout.len() + stderr.len() >= MAX_EXEC_BYTES {
+                        break;
+                    }
+                }
+                ChannelMsg::ExtendedData { data, .. } => {
+                    stderr.extend_from_slice(&data);
+                    if stdout.len() + stderr.len() >= MAX_EXEC_BYTES {
+                        break;
+                    }
+                }
+                ChannelMsg::ExitStatus { exit_status } => {
+                    // 退出码在协议里是 u32，实际值域只有 0-255；取 i32 是为了
+                    // 用一个 -1 表示"远端没回退出码"，用 try_from 而不是 as，避免溢出语义
+                    exit_code = i32::try_from(exit_status).unwrap_or(-1);
+                }
+                ChannelMsg::Eof | ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+    };
+
+    timeout(deadline, collect)
+        .await
+        .map_err(|_| AppError::other("执行远端命令超时"))?;
+
+    Ok(ExecOutput {
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        exit_code,
+    })
+}
+
 /// 建立连接并启动 PTY 事件循环。
 ///
 /// 只做业务：参数解包、错误映射、事件转发都在 `commands::ssh` 里完成。
@@ -643,7 +880,9 @@ pub(crate) async fn connect(
     }
 
     let outcome: Arc<Mutex<Option<KeyOutcome>>> = Arc::new(Mutex::new(None));
-    let mut handle = open_any(state, &opts, &outcome).await?;
+    // `-R` 的端口映射：本次连接独享，网络层建好之前就要交给 handler
+    let remotes: RemoteTargets = Arc::new(Mutex::new(HashMap::new()));
+    let mut handle = open_any(state, &opts, &outcome, &remotes).await?;
 
     let fingerprint = outcome
         .lock()
@@ -655,12 +894,14 @@ pub(crate) async fn connect(
     authenticate(&mut handle, &opts).await?;
 
     // 转发通道要在同一条连接上开，句柄交给会话表托管到断开为止
-    let handle = Arc::new(handle);
+    let handle = Arc::new(RwLock::new(handle));
 
-    let mut channel = handle
-        .channel_open_session()
-        .await
-        .map_err(|e| AppError::other(format!("打开会话通道失败：{e}")))?;
+    let mut channel = {
+        let h = handle.read().await;
+        h.channel_open_session()
+            .await
+            .map_err(|e| AppError::other(format!("打开会话通道失败：{e}")))?
+    };
 
     channel
         .request_pty(
@@ -684,12 +925,17 @@ pub(crate) async fn connect(
     let (tx, mut rx) = mpsc::channel::<Cmd>(64);
 
     // 同一条连接上再开一个 sftp subsystem 通道；失败不阻断终端使用
-    let slot = match sftp::open(handle.as_ref()).await {
-        Ok((session, cwd)) => sftp::Slot::Ready {
-            session: Arc::new(session),
-            cwd,
-        },
-        Err(e) => sftp::Slot::Failed { message: e.to_string() },
+    let slot = {
+        let h = handle.read().await;
+        match sftp::open(&h).await {
+            Ok((session, cwd)) => sftp::Slot::Ready {
+                session: Arc::new(session),
+                cwd,
+            },
+            Err(e) => sftp::Slot::Failed {
+                message: e.to_string(),
+            },
+        }
     };
     state.set_slot(&id, slot);
 
@@ -730,6 +976,7 @@ pub(crate) async fn connect(
         .lock()
         .map_err(|_| AppError::other("会话表锁定失败"))?
         .insert(id.clone(), SessionEntry { tx, handle });
+    state.set_remotes(&id, remotes);
 
     Ok(ConnectResult {
         session_id: id,
@@ -777,6 +1024,7 @@ pub(crate) async fn disconnect(state: &SshState, id: &str) -> AppResult<()> {
     state.drop_sftp(id);
     // 会话没了，它开的转发也不该继续监听
     state.drop_forwards(id);
+    state.drop_remotes(id);
     // 采样样本一并丢掉，重连后从零开始算
     state.drop_prev_sample(id);
 
