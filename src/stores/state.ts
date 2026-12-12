@@ -25,7 +25,9 @@ import type {
 } from "../types";
 import {
   readAutoSuggest,
+  readEmptyGroups,
   readForwardBookmarks,
+  readGroupOrder,
   readHistory,
   readLoginClear,
   readLoginScript,
@@ -54,6 +56,10 @@ export const store = reactive({
   /** 全部来自本地 sessions.json，无内置数据 */
   sessions: [] as SessionMeta[],
   sessionsLoaded: false,
+  /** 没有任何主机的空目录路径（分组本身仍从会话现算，这里只补空目录） */
+  emptyGroups: readEmptyGroups() as string[],
+  /** 同级目录的手动顺序：父路径 → 子目录名数组 */
+  groupOrder: readGroupOrder() as Record<string, string[]>,
 
   tabs: [] as TabMeta[],
   activeId: "",
@@ -185,8 +191,10 @@ export const store = reactive({
      * 会话列表不再常驻一列，切会话改走「主机库」这个页面。
      */
     workView: "terminal" as "terminal" | "hosts" | "batch",
-    /** 递增即请求侧栏聚焦搜索框 */
-    searchFocusTick: 0,
+    /** 请求主机库聚焦搜索框；主机库消费后自己置回 false */
+    hostSearchFocus: false,
+    /** 递增即请求活动终端拿回焦点（弹窗关掉之后用） */
+    focusTick: 0,
     /** 终端配色：只有终端区跟着变，其余 UI 由 uiTheme 管 */
     termTheme: readTermTheme() as TermTheme,
     /** 界面主题：浅色 / 深色，只换 CSS 变量 */

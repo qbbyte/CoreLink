@@ -8,11 +8,12 @@
  * `-R` 与另外两种方向相反：监听开在远端，连进来的流量回到本机 —— 面板里
  * 把地址标签跟着类型换掉，免得用户按"本地地址"填了远端端口。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import {
   ArrowRightLeft,
   CircleStop,
   LoaderCircle,
+  Maximize2,
   Plus,
   Star,
   TriangleAlert,
@@ -37,6 +38,7 @@ import {
 } from "../../store";
 import type { ForwardBookmark } from "../../stores/persist";
 import { errText } from "../../utils/error";
+import ModalDialog from "../common/ModalDialog.vue";
 
 const props = defineProps<{
   /** 作为工具面板的一页内嵌时，不弹遮罩、不做 Teleport、不接管 Esc */
@@ -227,12 +229,23 @@ async function removeSaved(index: number) {
   }
 }
 
-function onKey(e: KeyboardEvent) {
-  if (props.embedded) return;
-  if (e.key !== "Escape") return;
-  e.stopPropagation();
-  close();
-}
+/**
+ * 同一份内容有两种形态：浮窗（外面套遮罩）与工具面板里的一页（不弹遮罩）。
+ * 浮窗形态把外壳交给 ModalDialog，但卡片仍由下面的 `.fw` 自己画 —— 它同时是
+ * 内嵌形态的容器，一份 DOM 只能挂一次卡片，所以传 `card: false`。
+ */
+const shell = computed(() =>
+  props.embedded
+    ? { class: "fw-embed" }
+    : {
+        open: true,
+        teleport: true,
+        card: false,
+        noContextMenu: true,
+        zIndex: 120,
+        onClose: close,
+      }
+);
 
 // 切标签等于换了另一条连接，列表要跟着换
 watch(
@@ -246,25 +259,33 @@ watch(
 );
 
 onMounted(() => {
-  window.addEventListener("keydown", onKey, true);
   void refreshForwards();
 });
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
-  <Teleport to="body" :disabled="embedded">
-    <div
-      :class="embedded ? 'fw-embed' : 'fw-mask'"
-      @click.self="embedded ? undefined : close()"
-      @contextmenu.prevent
-    >
-      <div class="fw" :class="{ 'fw-inline': embedded }" role="dialog" :aria-modal="!embedded">
+  <component :is="embedded ? 'div' : ModalDialog" v-bind="shell">
+      <div
+        class="fw"
+        :class="{ 'modal-card modal-card-glass': !embedded, 'fw-inline': embedded }"
+        role="dialog"
+        :aria-modal="!embedded"
+        aria-label="端口转发"
+        @contextmenu.prevent
+      >
         <header class="fw-head">
           <ArrowRightLeft :size="14" :stroke-width="1.5" />
           <span class="fw-title">端口转发</span>
           <span class="fw-sub mono ellipsis">{{ store.conn.banner || "未连接" }}</span>
           <span class="grow"></span>
+          <button
+            v-if="embedded"
+            class="fw-x"
+            title="浮到独立窗口（面板窄时看得更全）"
+            @click="store.forwardOpen = true"
+          >
+            <Maximize2 :size="13" :stroke-width="1.5" />
+          </button>
           <button v-if="!embedded" class="fw-x" title="关闭（Esc）" @click="close">
             <X :size="14" :stroke-width="1.5" />
           </button>
@@ -469,8 +490,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
           </div>
         </div>
       </div>
-    </div>
-  </Teleport>
+  </component>
 </template>
 
 <style scoped>
@@ -500,9 +520,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   box-shadow: none;
-  /* 作为容器查询的基准：拖动工具面板边界时字段排布跟着实时变 */
-  container-type: inline-size;
-  container-name: fw;
+  /* 容器查询基准在 .fw 基础块里，两种形态共用 */
 }
 .fw-inline .fw-head {
   height: 32px;
@@ -585,6 +603,22 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   }
 }
 
+/* 窄窗里的浮窗：窗口窄于约 570px 时卡片被 max-width 压到 100%，而动作条
+   原先不换行 —— 三颗按钮加「持久化」勾选会顶出卡片右边缘 */
+@container fw (max-width: 420px) {
+  .fw:not(.fw-inline) .fw-sub {
+    display: none;
+  }
+  .fw:not(.fw-inline) .fw-actions {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .fw:not(.fw-inline) .fw-actions .fw-btn.primary {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
 /* 三段式：等分且允许收缩，窄到 260px 也不会溢出 */
 .fw-inline .fw-seg {
   display: grid;
@@ -621,30 +655,26 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   overflow-wrap: anywhere;
 }
 
-.fw-mask {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--c-overlay);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  z-index: 120;
-}
-
+/* 浮窗形态下 `.fw` 就是卡片：ModalDialog 传了 `card: false`，只提供遮罩、
+   Esc 与焦点圈定，卡片表皮由这里的 .modal-card / .modal-card-glass 叠加；
+   内嵌形态则是工具面板里的一页，不吃遮罩也不套卡片。 */
 .fw {
   width: 520px;
-  max-width: calc(100vw - 48px);
+  /* 嵌入模式不走 modal-card，纵向排列与裁切得自己留着 */
   display: flex;
   flex-direction: column;
-  background: var(--glass-specular), var(--glass-bg-elevated);
-  -webkit-backdrop-filter: var(--glass-blur-strong);
-  backdrop-filter: var(--glass-blur-strong);
+  overflow: hidden;
   border-radius: var(--r-lg);
+  /* 容器查询的基准：拖面板边界或窗口变窄时，字段排布按卡片实际宽度重排 */
+  container-type: inline-size;
+  container-name: fw;
+}
+
+/* 浮层版用带高光边的玻璃：背后是终端，需要一点分离感 */
+.fw:not(.fw-inline) {
+  background: var(--glass-specular), var(--glass-bg-elevated);
   box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-rim),
     0 0 0 1.5px var(--c-inlay), var(--shadow-float);
-  overflow: hidden;
 }
 
 .fw-head {
@@ -667,6 +697,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   max-width: 240px;
 }
 .fw-x {
+  flex: 0 0 auto;
   width: 24px;
   height: 24px;
   display: flex;

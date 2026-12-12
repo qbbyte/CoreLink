@@ -16,7 +16,16 @@ import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ptyInput, ptyResize } from "../../api/ssh";
-import { broadcastInput, createLineTracker, recordCommand, setTermTheme, store } from "../../store";
+import {
+  broadcastInput,
+  createLineTracker,
+  cycleTab,
+  focusHostSearch,
+  jumpTab,
+  recordCommand,
+  setTermTheme,
+  store,
+} from "../../store";
 
 /** 深色终端：深灰底而非纯黑，降低眩光；暖白前景避免冷白发刺 */
 const DARK_THEME = {
@@ -188,13 +197,34 @@ export function useTerminalInstance(opts: {
         opts.onPaste();
         return false;
       }
+      // Ctrl+Tab / Alt+数字：切标签。直接在终端里处理并掐断冒泡，
+      // 一是放行的话 Tab 会当补全发给远端，二是别让 App 的全局监听再切一次
+      if (ctrl && ev.key === "Tab") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cycleTab(ev.shiftKey ? -1 : 1);
+        return false;
+      }
+      if (ev.altKey && !ctrl && /^Digit[1-9]$/.test(ev.code)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        jumpTab(Number(ev.code.slice(5)) - 1);
+        return false;
+      }
       // 有选区时 Ctrl+C 复制，无选区则照常发送 SIGINT
       if (ctrl && !ev.shiftKey && !ev.altKey && ev.code === "KeyC" && term.hasSelection()) {
         opts.onCopy();
         return false;
       }
-      if (ctrl && ev.code === "KeyF") {
+      if (ctrl && ev.code === "KeyF" && !ev.shiftKey) {
         opts.onOpenSearch();
+        return false;
+      }
+      // Ctrl+Shift+F：跳到主机库搜索。必须在这里掐断，否则控制字符会发给远端
+      if (ctrl && ev.shiftKey && ev.code === "KeyF") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        focusHostSearch();
         return false;
       }
       // Ctrl+Shift+H：命令历史。不用 Ctrl+R —— 那是 shell 自己的反向搜索
@@ -300,6 +330,14 @@ export function useTerminalInstance(opts: {
       refs.term.value?.paste(text);
       refs.term.value?.focus();
       store.ui.termInsert = "";
+    }
+  );
+
+  // 弹窗关闭后把焦点还给终端：否则焦点留在 body 上，敲键盘既进不了终端也进不了输入框
+  watch(
+    () => store.ui.focusTick,
+    () => {
+      if (opts.isActive()) refs.term.value?.focus();
     }
   );
 

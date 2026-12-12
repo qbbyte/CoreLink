@@ -18,6 +18,27 @@ import {
 } from "./persist";
 import { store } from "./state";
 
+/**
+ * 让活动终端拿回键盘焦点。
+ *
+ * 弹窗里的输入框用过之后焦点留在 body 上，敲键盘既进不了终端也进不了输入框，
+ * 用户会以为终端"死了"；关弹窗时调一次，恢复"打开就能打字"。
+ */
+export function focusActiveTerminal() {
+  store.ui.focusTick++;
+}
+
+/**
+ * 切到主机库并聚焦搜索框（Ctrl+Shift+F）。
+ *
+ * 用一次性标记而不是计数器：主机库是被 `v-if` 挂载的，切过去时组件才刚创建，
+ * 计数器在挂载那一刻已经加过了，监听器赶不上；标记在挂载后仍为 true，`immediate` 能接住。
+ */
+export function focusHostSearch() {
+  store.ui.workView = "hosts";
+  store.ui.hostSearchFocus = true;
+}
+
 /** 把一段文本交给活动终端，粘贴到当前命令后面（不自动回车） */
 export function insertToTerminal(text: string) {
   store.ui.termInsert = text;

@@ -65,8 +65,11 @@ function openEntry(e: RemoteEntry) {
           :key="e.path"
           class="row-file"
           :class="{ 'row-on': store.sftp.selected[0] === e.path }"
+          tabindex="0"
           @click="selectRow(e)"
+          @focus="selectRow(e)"
           @dblclick="openEntry(e)"
+          @keydown.enter.self="openEntry(e)"
           @contextmenu="emit('contextmenu', $event, e)"
         >
           <span class="c-name namecell">

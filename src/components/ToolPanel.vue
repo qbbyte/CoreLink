@@ -4,7 +4,8 @@
  *
  * 为什么不再用底部抽屉：抽屉一展开就吃掉工作区整行高度，终端只剩十来行；
  * 挪到右侧竖排后，终端高度不受影响，几个页面也不会同时出现在一屏里互相挤。
- * 转发原本是个模态框，盖住终端才能配规则，收进页签后配规则时终端还看得见。
+ * 转发原本是个模态框，盖住终端才能配规则，收进页签后配规则时终端还看得见；
+ * 面板拖窄到一行塞不下规则时，页签右上角可以再把它浮成独立窗口。
  */
 
 import { computed, markRaw } from "vue";
@@ -49,16 +50,41 @@ const running = computed(
   () => store.transfers.filter((t) => t.status === "running").length
 );
 const forwarding = computed(() => store.forwards.length);
+
+/** ←/→ 在页签间切换并跟着焦点走，Home / End 到首尾 */
+function onTabsKey(e: KeyboardEvent) {
+  const i = tabs.findIndex((t) => t.key === tab.value);
+  if (i < 0) return;
+  const next =
+    e.key === "ArrowRight"
+      ? (i + 1) % tabs.length
+      : e.key === "ArrowLeft"
+        ? (i - 1 + tabs.length) % tabs.length
+        : e.key === "Home"
+          ? 0
+          : e.key === "End"
+            ? tabs.length - 1
+            : -1;
+  if (next < 0) return;
+  e.preventDefault();
+  store.ui.toolTab = tabs[next].key;
+  (e.currentTarget as HTMLElement | null)
+    ?.querySelectorAll<HTMLButtonElement>(".tab")
+    .item(next)
+    ?.focus();
+}
 </script>
 
 <template>
   <section class="panel tool">
-    <div class="tool-tabs">
+    <div class="tool-tabs" role="tablist" @keydown="onTabsKey">
       <button
         v-for="t in tabs"
         :key="t.key"
         class="tab"
         :class="{ on: tab === t.key }"
+        role="tab"
+        :aria-selected="tab === t.key"
         :title="t.label"
         :aria-label="t.label"
         @click="store.ui.toolTab = t.key"

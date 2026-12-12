@@ -6,7 +6,7 @@
  * 因此没有「只能看前 512 KB」的限制。自动加载在 2 MB 后停手，改为手动点
  * 「继续加载」：单个 `<pre>` 塞太多文本会让渲染明显变卡，不如让用户自己决定。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { ArrowDownToLine, Copy, FileText, FileWarning, LoaderCircle, X } from "lucide-vue-next";
 import {
@@ -16,6 +16,7 @@ import {
   pickAndDownloadPaths,
   store,
 } from "../../store";
+import ModalDialog from "../common/ModalDialog.vue";
 
 /** 自动继续加载的软上限，超过后交给用户手动触发 */
 const AUTO_LOAD_BYTES = 2 * 1024 * 1024;
@@ -59,23 +60,24 @@ function download() {
   if (cur) void pickAndDownloadPaths([cur.path]);
 }
 
-function onKey(e: KeyboardEvent) {
-  if (e.key !== "Escape") return;
-  e.stopPropagation();
-  closePreview();
-}
-
-onMounted(() => window.addEventListener("keydown", onKey, true));
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKey, true);
   if (copyTimer !== null) window.clearTimeout(copyTimer);
 });
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="pv-mask" @click.self="closePreview" @contextmenu.prevent>
-      <div class="pv" role="dialog" aria-modal="true">
+  <ModalDialog
+    :open="true"
+    variant="solid"
+    :aria-label="`预览 ${pv?.name ?? ''}`"
+    width="min(920px, 100%)"
+    height="min(680px, 100%)"
+    :z-index="70"
+    mask-padding="32px"
+    teleport
+    no-context-menu
+    @close="closePreview"
+  >
         <header class="pv-head">
           <FileText :size="14" :stroke-width="1.5" />
           <span class="pv-name">{{ pv?.name ?? "读取中…" }}</span>
@@ -144,7 +146,5 @@ onBeforeUnmount(() => {
           <span class="grow"></span>
           <button class="pv-btn primary" @click="closePreview">关闭</button>
         </footer>
-      </div>
-    </div>
-  </Teleport>
+  </ModalDialog>
 </template>

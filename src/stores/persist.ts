@@ -158,6 +158,67 @@ export function writeOsBrand(on: boolean) {
   }
 }
 
+// ---------------------------------------------------------------- 分组
+
+const KEY_EMPTY_GROUPS = "coreterm.emptyGroups";
+const KEY_GROUP_ORDER = "coreterm.groupOrder";
+
+/**
+ * 没有主机的空目录路径。
+ *
+ * 分组本身不单独存表，是从会话的 `group` 字段现算的；只有「先建目录、还没放机器」
+ * 这种状态在会话里没有落点，才需要单独记一份。目录里有了主机也不会删记录 ——
+ * 树是按并集算的，重复不会长出第二个节点，删主机时目录仍留着。
+ */
+export function readEmptyGroups(): string[] {
+  try {
+    const raw = localStorage.getItem(KEY_EMPTY_GROUPS);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === "string" && v.trim() !== "");
+  } catch {
+    return [];
+  }
+}
+
+export function writeEmptyGroups(list: string[]) {
+  try {
+    localStorage.setItem(KEY_EMPTY_GROUPS, JSON.stringify(list));
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 同级目录的手动顺序：key 是父路径（根级为 `""`），值是该层子目录名的顺序。
+ * 没列到的名字仍按拼音排，排在手工排过的后面。
+ */
+export function readGroupOrder(): Record<string, string[]> {
+  try {
+    const raw = localStorage.getItem(KEY_GROUP_ORDER);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(v)) continue;
+      out[k] = v.filter((s): s is string => typeof s === "string");
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function writeGroupOrder(order: Record<string, string[]>) {
+  try {
+    localStorage.setItem(KEY_GROUP_ORDER, JSON.stringify(order));
+  } catch {
+    // 忽略
+  }
+}
+
 // ---------------------------------------------------------------- 事件日志
 
 const KEY_LOGS = "coreterm.logs";

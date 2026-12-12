@@ -58,6 +58,8 @@ button:disabled {
 /* ---------------- 主网格：列 48 / 260 / 1fr / 380，行 36 / 1fr / 200 / 24 ---------------- */
 .app-backdrop {
   height: 100vh;
+  /* 移动端 / Web 端地址栏收起时 vh 会把底栏顶出去，能用 dvh 就用 dvh */
+  height: 100dvh;
   width: 100vw;
   background: var(--bg-gradient);
   overflow: hidden;
@@ -67,6 +69,7 @@ button:disabled {
   position: relative;
   display: grid;
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
   overflow: hidden;
   /* 尺寸都可被拖拽覆盖：JS 把用户拉的像素值写在 .grid-shell 的内联 style 上，
@@ -237,6 +240,25 @@ body.is-row-resizing * {
 @media (max-width: 1100px) {
   .tool-scrim {
     display: block;
+  }
+}
+
+/* ---------------- 矮窗：外框固定高度收一档 ----------------
+   标题栏 40 + 面板工具栏 32 + 状态栏 22 + 两处 8px 外边距，在 600px 高的窗口里
+   要占掉约 110px。这里只压「外框」，不碰终端字号与行高 —— 那些是用户自己选的。 */
+@media (max-height: 680px) {
+  .grid-shell {
+    --h-titlebar: 32px;
+    --h-statusbar: 20px;
+  }
+  .area-work {
+    margin: 4px;
+  }
+  .area-tool {
+    margin: 4px 4px 4px 0;
+  }
+  .panel-toolbar {
+    height: 28px;
   }
 }
 

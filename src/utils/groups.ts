@@ -67,10 +67,17 @@ function emptyNode(path: string, name: string, depth: number): Draft {
 /**
  * 从会话列表算出分组树。
  *
- * 排序：同级按名字做 `localeCompare("zh")`，中文按拼音排，`未分组` 永远在最后 ——
- * 它不是一个真的分组，放在中间会打乱「按字母找组」的肌肉记忆。
+ * `extras` 是没有任何主机的空目录路径：树不能只由会话推导，否则「先建目录再放机器」
+ * 永远做不到。`order` 是同级目录的手动顺序（父路径 → 子名字），没列到的仍按拼音排。
+ *
+ * 排序：手工顺序优先，其次同级按名字做 `localeCompare("zh")`，中文按拼音排；
+ * `未分组` 永远在最后 —— 它不是一个真的分组，放在中间会打乱「按字母找组」的肌肉记忆。
  */
-export function groupTree(sessions: SessionMeta[]): GroupNode[] {
+export function groupTree(
+  sessions: SessionMeta[],
+  extras: string[] = [],
+  order: Record<string, string[]> = {}
+): GroupNode[] {
   const roots = new Map<string, Draft>();
 
   const ensure = (parts: string[]): Draft => {
@@ -92,6 +99,12 @@ export function groupTree(sessions: SessionMeta[]): GroupNode[] {
   };
 
   let ungrouped: Draft | null = null;
+
+  // 空目录先建出来：后面有主机挂上去时复用同一个节点，计数照常累加
+  for (const p of extras) {
+    const parts = splitGroup(p);
+    if (parts.length) ensure(parts);
+  }
 
   for (const s of sessions) {
     const parts = splitGroup(s.group);
@@ -116,25 +129,38 @@ export function groupTree(sessions: SessionMeta[]): GroupNode[] {
   const list = [...roots.values()].map((d) => d.node);
   for (const n of list) sum(n);
 
-  const sort = (nodes: GroupNode[]) => {
+  const sort = (nodes: GroupNode[], parent: string) => {
+    const want = order[parent] ?? [];
+    // 手工排过的按顺序靠前，没排过的（新加的目录）落在后面继续按拼音
+    const rank = (name: string) => {
+      const i = want.indexOf(name);
+      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    };
     nodes.sort((a, b) => {
       const au = a.path === "";
       const bu = b.path === "";
       if (au !== bu) return au ? 1 : -1;
+      const ra = rank(a.name);
+      const rb = rank(b.name);
+      if (ra !== rb) return ra - rb;
       return a.name.localeCompare(b.name, "zh");
     });
-    nodes.forEach((n) => sort(n.children));
+    for (const n of nodes) sort(n.children, n.path);
   };
-  sort(list);
+  sort(list, "");
 
   return list;
 }
 
-/** 树里所有分组的完整路径（新建会话时给建议用），不含「未分组」 */
-export function allGroupPaths(sessions: SessionMeta[]): string[] {
+/** 树里所有分组的完整路径（新建会话时给建议用），不含「未分组」；空目录也算 */
+export function allGroupPaths(sessions: SessionMeta[], extras: string[] = []): string[] {
   const set = new Set<string>();
   for (const s of sessions) {
     const parts = splitGroup(s.group);
+    for (let i = 1; i <= parts.length; i += 1) set.add(parts.slice(0, i).join(GROUP_SEP));
+  }
+  for (const p of extras) {
+    const parts = splitGroup(p);
     for (let i = 1; i <= parts.length; i += 1) set.add(parts.slice(0, i).join(GROUP_SEP));
   }
   return [...set].sort((a, b) => a.localeCompare(b, "zh"));

@@ -89,6 +89,25 @@ describe("groupTree", () => {
   it("没有会话就没有树", () => {
     expect(groupTree([])).toEqual([]);
   });
+
+  it("空目录也能长成节点，计数为 0 且不会重复", () => {
+    const tree = groupTree(sessions, ["生产/华南", "生产/华东", "空的/子层"]);
+    const prod = tree.find((n) => n.path === "生产")!;
+    const south = prod.children.find((n) => n.path === "生产/华南")!;
+    expect(south.total).toBe(0);
+    // 已经由主机带出来的「生产/华东」不该因为空目录记录再出现一份
+    expect(prod.children.filter((n) => n.path === "生产/华东")).toHaveLength(1);
+    expect(prod.total).toBe(3);
+    expect(tree.find((n) => n.path === "空的")!.children[0].path).toBe("空的/子层");
+  });
+
+  it("手动顺序优先于拼音，未列出的名字仍按拼音跟在后面", () => {
+    const tree = groupTree(sessions, [], { "": ["测试", "生产"] });
+    expect(tree.map((n) => n.name)).toEqual(["测试", "生产", UNGROUPED]);
+    // 子层没排过，仍按拼音
+    const prod = tree.find((n) => n.path === "生产")!;
+    expect(prod.children.map((n) => n.name)).toEqual(["华北", "华东"]);
+  });
 });
 
 describe("allGroupPaths", () => {

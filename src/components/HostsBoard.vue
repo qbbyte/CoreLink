@@ -7,19 +7,42 @@
  */
 
 import { computed, nextTick, ref, watch } from "vue";
-import { Pencil, Plus, RefreshCw, Trash2, FileDown, Search, ChevronRight, ListTree, X } from "lucide-vue-next";
+import {
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  FileDown,
+  Search,
+  ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  FolderPlus,
+  ListTree,
+  X,
+} from "lucide-vue-next";
 
 import OsIcon from "./common/OsIcon.vue";
+import ConfirmDialog from "./common/ConfirmDialog.vue";
 import { brandTint, hasBrandGlyph } from "./common/osBadge";
-import { deleteSession, openSession, probeOs, regroupSessions, store } from "../store";
+import { useVirtualList } from "../composables/useVirtualList";
+import {
+  createGroup,
+  deleteSession,
+  dissolveGroup,
+  moveGroup,
+  openSession,
+  probeOs,
+  regroupSessions,
+  renameGroup,
+  reorderGroup,
+  store,
+} from "../store";
 import {
   assignPlan,
-  dissolvePlan,
   groupTree,
   isInside,
   leafName,
-  movePlan,
-  renamePlan,
   splitGroup,
   underGroup,
   type GroupNode,
@@ -29,6 +52,21 @@ import type { SessionMeta } from "../types";
 const q = ref("");
 /** `*` 全部；`""` 未分组；其余是分组完整路径（含子树） */
 const filter = ref("*");
+
+/** 搜索框：Ctrl+Shift+F 从终端或别的页面跳过来时聚焦并全选 */
+const searchEl = ref<HTMLInputElement | null>(null);
+watch(
+  () => store.ui.hostSearchFocus,
+  (on) => {
+    if (!on) return;
+    nextTick(() => {
+      searchEl.value?.focus();
+      searchEl.value?.select();
+      store.ui.hostSearchFocus = false;
+    });
+  },
+  { immediate: true }
+);
 
 /** 已打开的标签才有连接状态，其余一律"未连接" */
 function stateOf(s: SessionMeta) {
@@ -40,7 +78,8 @@ function stateOf(s: SessionMeta) {
 }
 
 // ------------------------------------------------------------ 分组树
-const tree = computed(() => groupTree(store.sessions));
+/** 树 = 会话推导出来的层级 + 用户手动建的空目录；顺序还会叠一份手动排序 */
+const tree = computed(() => groupTree(store.sessions, store.emptyGroups, store.groupOrder));
 
 /** 收起的目录路径；空集合就是全展开 */
 const collapsed = ref<Set<string>>(new Set());
@@ -144,7 +183,7 @@ async function dropOn(path: string) {
   if (d.kind === "session") {
     await regroupSessions(assignPlan([d.id], path));
   } else {
-    await regroupSessions(movePlan(store.sessions, d.path, path));
+    await moveGroup(d.path, path);
   }
   drag.value = null;
 }
@@ -154,7 +193,7 @@ async function dropRoot() {
   const d = drag.value;
   hoverPath.value = null;
   if (!d || d.kind !== "group") return;
-  await regroupSessions(movePlan(store.sessions, d.path, ""));
+  await moveGroup(d.path, "");
   drag.value = null;
 }
 
@@ -176,12 +215,47 @@ async function commitRename() {
   const name = renameText.value.trim();
   renaming.value = null;
   if (path === null || !name) return;
-  await regroupSessions(renamePlan(store.sessions, path, name));
+  await renameGroup(path, name);
 }
 
-async function dissolve(path: string, total: number) {
-  if (!confirm(`解散目录「${path}」？\n组内 ${total} 台主机退回「未分组」，主机本身不删除。`)) return;
-  await regroupSessions(dissolvePlan(store.sessions, path));
+function dissolve(path: string, total: number) {
+  confirmThen(
+    total ? `解散目录「${path}」？` : `删除空目录「${path}」？`,
+    total
+      ? `组内 ${total} 台主机退回「未分组」，主机本身不删除。`
+      : "目录里没有主机，只删掉这条目录记录。",
+    () => dissolveGroup(path)
+  );
+}
+
+// ------------------------------------------------------- 新建目录
+const creating = ref(false);
+const newGroupText = ref("");
+const newGroupEl = ref<HTMLInputElement | null>(null);
+
+function beginCreate() {
+  creating.value = true;
+  newGroupText.value = "";
+  nextTick(() => newGroupEl.value?.focus());
+}
+
+/** 建完直接选中它：空目录建出来看不见等于没建 */
+function commitCreate() {
+  const name = newGroupText.value.trim();
+  creating.value = false;
+  newGroupText.value = "";
+  if (!name) return;
+  const path = createGroup(name);
+  if (!path) return;
+  // 多级目录的祖先可能正收着，展开到它这一层
+  const open = new Set(collapsed.value);
+  let acc = "";
+  for (const part of splitGroup(path)) {
+    acc = acc ? `${acc}/${part}` : part;
+    open.delete(acc);
+  }
+  collapsed.value = open;
+  filter.value = path;
 }
 
 const rows = computed(() => {
@@ -198,6 +272,23 @@ const rows = computed(() => {
       (s.osDistro ?? "").toLowerCase().includes(kw)
     );
   });
+});
+
+/**
+ * 主机多到几百台时整表渲染会明显掉帧，和 SFTP 一样只渲染可视区。
+ * 行高固定 44px（见 `.brow`），所以可以直接按行号算窗口。
+ */
+const {
+  el: tableEl,
+  slice: visibleRows,
+  offsetY,
+  bodyH,
+  onScroll,
+} = useVirtualList(rows, 44);
+
+// 换搜索词 / 换分组后行数会变少，停在原滚动位置会渲染成空表
+watch([q, filter], () => {
+  if (tableEl.value) tableEl.value.scrollTop = 0;
 });
 
 /** 顶栏那句「在哪个目录里」，多级路径下必须显式说清楚 */
@@ -260,9 +351,29 @@ function edit(s: SessionMeta) {
   store.ui.newSessionOpen = true;
 }
 
-async function remove(s: SessionMeta) {
-  if (!confirm(`删除会话「${s.name}」？该操作不可撤销。`)) return;
-  await deleteSession(s.id);
+/**
+ * 应用内确认。
+ *
+ * 原生 `confirm()` 在 WebView 里弹出的是系统对话框，和整套玻璃弹窗两个语言，
+ * 也没地方把「哪台机器、哪个目录、几台主机」排清楚；这里先把后果说明白话。
+ */
+const ask = ref<null | { title: string; detail: string; run: () => unknown }>(null);
+
+function confirmThen(title: string, detail: string, run: () => unknown) {
+  ask.value = { title, detail, run };
+}
+
+async function runAsk() {
+  const a = ask.value;
+  ask.value = null;
+  if (a) await a.run();
+}
+
+function remove(s: SessionMeta) {
+  const addr = `${s.user}@${s.host}${s.port === 22 ? "" : `:${s.port}`}`;
+  confirmThen(`删除会话「${s.name}」？`, `${addr} · 不可撤销，已存的密码也会一起清掉。`, () =>
+    deleteSession(s.id)
+  );
 }
 
 /** 这一行是否连着：连着才能跑识别（识别走的是已建立会话上的 `exec`） */
@@ -300,7 +411,14 @@ async function probeNow(s: SessionMeta) {
       </button>
       <label class="search-wrap">
         <Search :size="13" :stroke-width="1.5" class="search-icon" />
-        <input v-model="q" class="search" placeholder="搜索主机或 user@hostname" spellcheck="false" />
+        <input
+          ref="searchEl"
+          v-model="q"
+          class="search"
+          placeholder="搜索主机或 user@hostname"
+          spellcheck="false"
+          @keydown.esc="q = ''"
+        />
       </label>
       <span class="grow"></span>
       <button class="btn-line" @click="store.ui.sshImportOpen = true">
@@ -315,6 +433,12 @@ async function probeNow(s: SessionMeta) {
 
     <div class="bbody" :class="{ 'tree-open': treeOpen }">
       <aside v-if="treeOpen" class="btree" @dragend="endDrag">
+        <div class="thead">
+          <span class="tlabel">分组</span>
+          <button class="tact" title="新建目录（可用 / 分层）" @click="beginCreate">
+            <FolderPlus :size="12" :stroke-width="1.6" />
+          </button>
+        </div>
         <div
           class="tnode all"
           :class="{ on: filter === '*', drop: hoverPath === '__root__' }"
@@ -325,6 +449,21 @@ async function probeNow(s: SessionMeta) {
         >
           <span class="tname">全部主机</span>
           <span class="tcount tabular">{{ store.sessions.length }}</span>
+        </div>
+        <!-- 新建目录：就地输入，回车建出来并选中；名字带 / 可一次建多层 -->
+        <div v-if="creating" class="tnode">
+          <span class="tchev off"></span>
+          <input
+            ref="newGroupEl"
+            v-model="newGroupText"
+            class="tinput"
+            placeholder="目录名，可用 / 分层"
+            spellcheck="false"
+            @click.stop
+            @keyup.enter="commitCreate"
+            @keyup.esc="creating = false"
+            @blur="commitCreate"
+          />
         </div>
         <div
           v-for="n in treeRows"
@@ -339,7 +478,9 @@ async function probeNow(s: SessionMeta) {
           :style="{ paddingLeft: `${6 + n.depth * 13}px` }"
           :title="n.path || '未分组'"
           :draggable="!!n.path && renaming !== n.path"
+          :tabindex="n.path ? 0 : -1"
           @click="pick(n.path)"
+          @keydown.enter.self="n.path && pick(n.path)"
           @dragstart="startGroupDrag($event, n.path)"
           @dragover="overNode($event, n.path)"
           @dragleave="hoverPath = null"
@@ -367,10 +508,20 @@ async function probeNow(s: SessionMeta) {
             <span class="tname ellipsis">{{ n.name }}</span>
             <span class="tcount tabular">{{ n.total }}</span>
             <span v-if="n.path" class="tacts">
+              <button class="tact" title="上移一位" @click.stop="reorderGroup(n.path, -1)">
+                <ChevronUp :size="10" :stroke-width="1.8" />
+              </button>
+              <button class="tact" title="下移一位" @click.stop="reorderGroup(n.path, 1)">
+                <ChevronDown :size="10" :stroke-width="1.8" />
+              </button>
               <button class="tact" title="重命名" @click.stop="beginRename(n.path)">
                 <Pencil :size="10" :stroke-width="1.6" />
               </button>
-              <button class="tact" title="解散目录" @click.stop="dissolve(n.path, n.total)">
+              <button
+                class="tact"
+                :title="n.total ? '解散目录' : '删除空目录'"
+                @click.stop="dissolve(n.path, n.total)"
+              >
                 <Trash2 :size="10" :stroke-width="1.6" />
               </button>
             </span>
@@ -399,60 +550,67 @@ async function probeNow(s: SessionMeta) {
           <span class="col-state">状态</span>
         </div>
 
-        <div class="btable scroll-y">
-          <div
-            v-for="s in rows"
-            :key="s.id"
-            class="brow"
-            :class="{ moving: drag && drag.kind === 'session' && drag.id === s.id }"
-            draggable="true"
-            @click="openSession(s)"
-            @dragstart="startSessionDrag($event, s)"
-            @dragend="endDrag"
-          >
-            <span
-              class="avatar"
-              :class="{ brand: isBrandRow(s) }"
-              :style="{ '--tint': tintFor(s), '--tint-soft': `${tintFor(s)}22` }"
-            >
-              <OsIcon :os="s.os" :distro="s.osDistro" :name="s.osName" :size="15" />
-            </span>
-            <span class="cell-main">
-              <b class="name ellipsis">{{ s.name }}</b>
-              <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
-            </span>
-            <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
-            <span
-              class="cell-os ellipsis"
-              :class="{ muted: osLabel(s) === '未识别' }"
-              :title="s.osName || osLabel(s)"
-            >
-              {{ osLabel(s) }}
-            </span>
-            <span class="cell-group">
-              <span v-if="s.group" class="pill" :title="s.group">{{ groupLabel(s) }}</span>
-            </span>
-            <span class="cell-state">
-              <span class="dot" :class="stateOf(s).cls === 'on' ? 'dot-online' : stateOf(s).cls === 'busy' ? 'dot-connecting' : 'dot-offline'"></span>
-              {{ stateOf(s).text }}
-            </span>
-            <span class="acts">
-              <button
-                v-if="liveId(s)"
-                class="mini"
-                :class="{ busy: probing === s.id }"
-                title="重新识别系统"
-                @click.stop="probeNow(s)"
+        <div ref="tableEl" class="btable scroll-y" @scroll.passive="onScroll">
+          <!-- 只渲染可视区：总高撑开滚动条，窗口用 transform 跟手 -->
+          <div class="v-body" :style="{ height: `${bodyH}px` }">
+            <div class="v-win" :style="{ transform: `translateY(${offsetY}px)` }">
+              <div
+                v-for="s in visibleRows"
+                :key="s.id"
+                class="brow"
+                :class="{ moving: drag && drag.kind === 'session' && drag.id === s.id }"
+                draggable="true"
+                tabindex="0"
+                @click="openSession(s)"
+                @keydown.enter.self="openSession(s)"
+                @dragstart="startSessionDrag($event, s)"
+                @dragend="endDrag"
               >
-                <RefreshCw :size="11" :stroke-width="1.5" />
-              </button>
-              <button class="mini" title="编辑" @click.stop="edit(s)">
-                <Pencil :size="11" :stroke-width="1.5" />
-              </button>
-              <button class="mini" title="删除" @click.stop="remove(s)">
-                <Trash2 :size="11" :stroke-width="1.5" />
-              </button>
-            </span>
+                <span
+                  class="avatar"
+                  :class="{ brand: isBrandRow(s) }"
+                  :style="{ '--tint': tintFor(s), '--tint-soft': `${tintFor(s)}22` }"
+                >
+                  <OsIcon :os="s.os" :distro="s.osDistro" :name="s.osName" :size="15" />
+                </span>
+                <span class="cell-main">
+                  <b class="name ellipsis">{{ s.name }}</b>
+                  <span class="sub ellipsis">{{ s.user }}@{{ s.host }}</span>
+                </span>
+                <span class="cell-addr tabular">{{ s.host }}<template v-if="s.port !== 22">:{{ s.port }}</template></span>
+                <span
+                  class="cell-os ellipsis"
+                  :class="{ muted: osLabel(s) === '未识别' }"
+                  :title="s.osName || osLabel(s)"
+                >
+                  {{ osLabel(s) }}
+                </span>
+                <span class="cell-group">
+                  <span v-if="s.group" class="pill" :title="s.group">{{ groupLabel(s) }}</span>
+                </span>
+                <span class="cell-state">
+                  <span class="dot" :class="stateOf(s).cls === 'on' ? 'dot-online' : stateOf(s).cls === 'busy' ? 'dot-connecting' : 'dot-offline'"></span>
+                  {{ stateOf(s).text }}
+                </span>
+                <span class="acts">
+                  <button
+                    v-if="liveId(s)"
+                    class="mini"
+                    :class="{ busy: probing === s.id }"
+                    title="重新识别系统"
+                    @click.stop="probeNow(s)"
+                  >
+                    <RefreshCw :size="11" :stroke-width="1.5" />
+                  </button>
+                  <button class="mini" title="编辑" @click.stop="edit(s)">
+                    <Pencil :size="11" :stroke-width="1.5" />
+                  </button>
+                  <button class="mini" title="删除" @click.stop="remove(s)">
+                    <Trash2 :size="11" :stroke-width="1.5" />
+                  </button>
+                </span>
+              </div>
+            </div>
           </div>
 
           <p v-if="!rows.length" class="bempty">
@@ -464,6 +622,14 @@ async function probeNow(s: SessionMeta) {
         </div>
       </div>
     </div>
+
+    <ConfirmDialog
+      :open="!!ask"
+      :title="ask?.title ?? ''"
+      :detail="ask?.detail ?? ''"
+      @confirm="runAsk"
+      @cancel="ask = null"
+    />
   </div>
 </template>
 
@@ -610,6 +776,20 @@ async function probeNow(s: SessionMeta) {
   margin-bottom: 3px;
   font-weight: 500;
 }
+/* 树顶那一行：标题 + 新建目录，压在「全部主机」上方 */
+.thead {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 6px;
+}
+.tlabel {
+  flex: 1 1 auto;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--c-text-disabled);
+}
 /* 未分组不是真分组，压暗一档 */
 .tnode.dim .tname {
   color: var(--c-text-disabled);
@@ -681,10 +861,13 @@ async function probeNow(s: SessionMeta) {
   gap: 1px;
   flex: 0 0 auto;
 }
-.tnode:hover .tacts {
+.tnode:hover .tacts,
+.tnode:focus-within .tacts,
+.tnode:focus-visible .tacts {
   display: flex;
 }
-.tnode:hover .tcount {
+.tnode:hover .tcount,
+.tnode:focus-within .tcount {
   display: none;
 }
 .tact {
@@ -775,6 +958,17 @@ async function probeNow(s: SessionMeta) {
 .btable {
   flex: 1 1 auto;
   min-height: 0;
+}
+/* 虚拟滚动：外层撑出总高，渲染窗口绝对定位后用 transform 跟手 */
+.v-body {
+  position: relative;
+}
+.v-win {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
 }
 
 .brow {

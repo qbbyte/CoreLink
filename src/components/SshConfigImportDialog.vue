@@ -7,12 +7,13 @@
  * 认证方式按有没有 IdentityFile 猜：有私钥就走 key，否则走密码。
  */
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { AlertTriangle, KeyRound, Network, Upload, X } from "lucide-vue-next";
 import { sessionUpsert, sshConfigScan } from "../api/session";
 import { store } from "../store";
 import type { ProxyConfig, SessionMeta, SshConfigScan, SshHost } from "../types";
 import { errText } from "../utils/error";
+import ModalDialog from "./common/ModalDialog.vue";
 
 const scan = ref<SshConfigScan | null>(null);
 const loading = ref(false);
@@ -128,16 +129,6 @@ function close() {
   store.ui.sshImportOpen = false;
 }
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape" && store.ui.sshImportOpen) {
-    e.stopPropagation();
-    close();
-  }
-}
-
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
-
 watch(
   () => store.ui.sshImportOpen,
   async (open) => {
@@ -162,8 +153,13 @@ watch(
 </script>
 
 <template>
-  <div v-if="store.ui.sshImportOpen" class="im-mask" @click.self="close">
-    <div class="im" role="dialog" aria-modal="true">
+  <ModalDialog
+    :open="store.ui.sshImportOpen"
+    width="620px"
+    aria-label="从 SSH 配置导入"
+    max-height="min(72vh, 640px)"
+    @close="close"
+  >
       <header class="im-head">
         <span class="im-title">从 SSH 配置导入</span>
         <span class="im-path tabular">{{ scan?.path ?? "~/.ssh/config" }}</span>
@@ -243,38 +239,11 @@ watch(
           {{ busy ? "导入中…" : `导入 ${picked.length} 台` }}
         </button>
       </footer>
-    </div>
-  </div>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.im-mask {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--c-overlay);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  z-index: 100;
-}
-
-.im {
-  width: 620px;
-  max-width: calc(100vw - 48px);
-  max-height: min(72vh, 640px);
-  display: flex;
-  flex-direction: column;
-  background: var(--glass-bg-elevated);
-  -webkit-backdrop-filter: var(--glass-blur-strong);
-  backdrop-filter: var(--glass-blur-strong);
-  border-radius: var(--r-lg);
-  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border),
-    var(--shadow-float);
-  overflow: hidden;
-}
-
+/* 外壳（遮罩、卡片、Esc、焦点圈定）走 components/common/ModalDialog.vue，这里只留内部布局 */
 .im-head {
   display: flex;
   align-items: center;

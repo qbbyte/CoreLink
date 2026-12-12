@@ -19,6 +19,7 @@ export type { TabConn, TabMeta } from "./state";
 
 export * from "./ui";
 export * from "./session";
+export * from "./groups";
 export * from "./sftp";
 export * from "./forward";
 export * from "./broadcast";

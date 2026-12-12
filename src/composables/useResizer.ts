@@ -78,6 +78,7 @@ export function useResizer(el: Ref<HTMLElement | null>, opts: ResizerOptions) {
   let startSize = 0;
   let frame = 0;
   let pending = 0;
+  let resizeFrame = 0;
 
   /**
    * 量当前尺寸。
@@ -104,6 +105,27 @@ export function useResizer(el: Ref<HTMLElement | null>, opts: ResizerOptions) {
 
   function write(size: number) {
     gridShell()?.style.setProperty(opts.cssVar, `${size}px`);
+  }
+
+  /**
+   * 窗口变小后，拖拽写下的像素值可能已经超过当前上限：1600 宽时把工具面板
+   * 拖到 780，再缩到 1200，终端就只剩 364 —— 内联值不会跟着窗口重算，CSS 里的
+   * clamp() 只在没拖过时生效。这里把内联值夹回 [min, max()]。
+   */
+  function clampToViewport() {
+    const shell = gridShell();
+    if (!shell || !shell.style.getPropertyValue(opts.cssVar)) return;
+    const size = measure();
+    const clamped = Math.round(Math.min(opts.max(), Math.max(opts.min, size)));
+    if (clamped !== Math.round(size)) write(clamped);
+  }
+
+  function onViewportResize() {
+    if (resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      clampToViewport();
+    });
   }
 
   function onDown(e: PointerEvent) {
@@ -155,6 +177,9 @@ export function useResizer(el: Ref<HTMLElement | null>, opts: ResizerOptions) {
     node.addEventListener("pointerup", finish);
     node.addEventListener("pointercancel", finish);
     node.addEventListener("dblclick", onDblClick);
+    window.addEventListener("resize", onViewportResize);
+    /* 上次的尺寸可能是在更大的窗口里拖的；rAF 之后跑，等 App 把存盘值写回内联变量 */
+    onViewportResize();
   });
 
   onBeforeUnmount(() => {
@@ -165,6 +190,8 @@ export function useResizer(el: Ref<HTMLElement | null>, opts: ResizerOptions) {
     node.removeEventListener("pointerup", finish);
     node.removeEventListener("pointercancel", finish);
     node.removeEventListener("dblclick", onDblClick);
+    window.removeEventListener("resize", onViewportResize);
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
   });
 
   return { dragging };

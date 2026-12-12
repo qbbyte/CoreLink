@@ -4,6 +4,7 @@ import { X, FolderOpen, ChevronRight, Plus } from "lucide-vue-next";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   store,
+  focusActiveTerminal,
   saveCredential,
   upsertSession,
   type ProxyConfig,
@@ -11,6 +12,7 @@ import {
 } from "../store";
 import { errText } from "../utils/error";
 import { allGroupPaths, normalizeGroup } from "../utils/groups";
+import ModalDialog from "./common/ModalDialog.vue";
 
 type ProxyKind = "direct" | "socks5" | "jump";
 
@@ -49,8 +51,8 @@ const busy = ref(false);
 
 const proxyOpen = ref(false);
 
-/** 已有分组路径，作为输入建议：想放进「生产/华东」不必手打一遍 */
-const groupHints = computed(() => allGroupPaths(store.sessions));
+/** 已有分组路径（含空目录），作为输入建议：想放进「生产/华东」不必手打一遍 */
+const groupHints = computed(() => allGroupPaths(store.sessions, store.emptyGroups));
 
 /** 切换途径时给出该类型惯用端口，省得用户手改 */
 function setProxyKind(kind: ProxyKind) {
@@ -180,6 +182,7 @@ watch(
 function close() {
   store.ui.newSessionOpen = false;
   store.ui.editing = null;
+  focusActiveTerminal();
 }
 
 async function submit() {
@@ -213,6 +216,7 @@ async function submit() {
   };
   try {
     await upsertSession(payload);
+    focusActiveTerminal();
     // 跳板密码不落 sessions.json，勾了记住就按每跳自己的 host/port/user 写进凭据库
     for (const h of form.value.hops) {
       if (form.value.proxyKind !== "jump" || !h.savePassword || !h.password) continue;
@@ -230,11 +234,16 @@ async function submit() {
 </script>
 
 <template>
-  <div v-if="store.ui.newSessionOpen" class="dlg-mask" @click.self="close">
-    <div class="dlg">
+  <ModalDialog
+    :open="store.ui.newSessionOpen"
+    width="480px"
+    :aria-label="isEdit ? '编辑会话' : '新建会话'"
+    class="modal-card-round"
+    @close="close"
+  >
       <div class="dlg-head">
         <span class="dlg-title">{{ isEdit ? "编辑会话" : "新建会话" }}</span>
-        <button class="close" @click="close"><X :size="14" :stroke-width="1.5" /></button>
+        <button class="close" title="关闭（Esc）" @click="close"><X :size="14" :stroke-width="1.5" /></button>
       </div>
 
       <div class="dlg-body">
@@ -242,7 +251,13 @@ async function submit() {
         <div class="row">
           <label class="field grow">
             <span class="label">名称</span>
-            <input v-model="form.name" class="input" placeholder="例如 web-server-01" spellcheck="false" />
+            <input
+              v-model="form.name"
+              class="input"
+              placeholder="例如 web-server-01"
+              spellcheck="false"
+              data-autofocus
+            />
           </label>
           <label class="field grow">
             <span class="label">分组</span>
@@ -482,39 +497,11 @@ async function submit() {
           {{ busy ? "保存中…" : "保存" }}
         </button>
       </div>
-    </div>
-  </div>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.dlg-mask {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--c-overlay);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  z-index: 100;
-}
-
-.dlg {
-  width: 480px;
-  max-width: calc(100vw - 48px);
-  /* 显式声明纵向排列：这个类名和设置面板的弹窗外壳曾经撞过名，
-     当时被那份全局 `display:flex` 摆成了横向三栏，别再依赖默认值 */
-  display: flex;
-  flex-direction: column;
-  background: var(--glass-bg-elevated);
-  -webkit-backdrop-filter: var(--glass-blur-strong);
-  backdrop-filter: var(--glass-blur-strong);
-  border-radius: var(--r-xl);
-  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border),
-    var(--shadow-float);
-  overflow: hidden;
-}
-
+/* 外壳（遮罩、卡片、Esc、焦点圈定）走 components/common/ModalDialog.vue，这里只留内部布局 */
 .dlg-head {
   display: flex;
   align-items: center;
@@ -552,6 +539,11 @@ async function submit() {
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
+  /* 上限在卡片上（ModalDialog 的 max-height），这里吃掉剩余高度并滚动；
+     min-height:0 缺了 flex 子项不会缩 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 .row {
   display: flex;
@@ -804,6 +796,8 @@ async function submit() {
   padding: 12px var(--pad-dialog-x);
   border-top: 1px solid var(--c-border-subtle);
   background: var(--c-bg-subtle);
+  /* 滚动只发生在 body 里，按钮条自身不参与压缩 */
+  flex: 0 0 auto;
 }
 .btn-ghost,
 .btn-primary {

@@ -9,7 +9,8 @@ import NewSessionDialog from "./components/NewSessionDialog.vue";
 import SshConfigImportDialog from "./components/SshConfigImportDialog.vue";
 import SessionBundleDialog from "./components/SessionBundleDialog.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
-import { store, loadSessions, initTransferEvents, initLogTailEvents, closeTab } from "./store";
+import ForwardDialog from "./components/sftp/ForwardDialog.vue";
+import { store, loadSessions, initTransferEvents, initLogTailEvents, closeTab, cycleTab, focusHostSearch, jumpTab } from "./store";
 import { applyLayout, readLayout, useResizer } from "./composables/useResizer";
 
 const toolHandle = ref<HTMLElement | null>(null);
@@ -40,9 +41,22 @@ function onKeydown(e: KeyboardEvent) {
     }
     return;
   }
+  // Alt+1..9 直达第 N 个标签（终端里这两个组合键已在 xterm 侧拦掉，不会发给远端）
+  if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) {
+    e.preventDefault();
+    jumpTab(Number(e.code.slice(5)) - 1);
+    return;
+  }
   if (!(e.ctrlKey || e.metaKey)) return;
   const k = e.key.toLowerCase();
-  if (k === "t") {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    cycleTab(e.shiftKey ? -1 : 1);
+  } else if (k === "f" && e.shiftKey) {
+    // Ctrl+Shift+F：跳到主机库并聚焦搜索（Ctrl+F 留给终端查找）
+    e.preventDefault();
+    focusHostSearch();
+  } else if (k === "t") {
     e.preventDefault();
     store.ui.editing = null;
     store.ui.newSessionOpen = true;
@@ -103,5 +117,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
     <SshConfigImportDialog />
     <SessionBundleDialog />
     <SettingsDialog />
+    <!-- 转发页签里点「浮到独立窗口」：面板太窄时把规则表单放大来看 -->
+    <ForwardDialog v-if="store.forwardOpen" />
   </div>
 </template>

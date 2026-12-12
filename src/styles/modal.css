@@ -1,0 +1,73 @@
+/*
+ * 弹窗外壳（遮罩 + 卡片）。
+ *
+ * 设置、新建会话、SSH 导入、会话包、权限、预览、端口转发、两处 SFTP 确认、
+ * 应用内确认，十处各自抄过一份相同的遮罩与毛玻璃卡片，改一次圆角或模糊要改
+ * 十处，更容易越改越不像同一套。这里只收敛「共同部分」，各弹窗保留自己的
+ * 差异：宽度、层级、定位、内边距。
+ *
+ * 两种表皮：
+ *   modal-card-glass  玻璃卡片 —— 主机库/终端上的轻量弹窗（新建会话、导入、确认框）
+ *   modal-card-solid  实心卡片 —— 内容多的整页级弹窗（设置、文件预览），配更深的遮罩
+ *
+ * 快捷命令面板（.sn）与终端历史面板（.hist-mask）不在此列：前者贴在右上角，
+ * 后者只盖住终端区域，二者都是浮层而不是居中模态。
+ *
+ * 这些类由 components/common/ModalDialog.vue 统一挂着，各弹窗不再自己写遮罩与
+ * 卡片：宽度、层级、边距走组件 props，圆角用 .modal-card-round，内部布局留在
+ * 各自的 scoped 样式里。
+ */
+
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 留出边距，卡片用 max-height: 100% 就不会顶到屏幕边缘 */
+  padding: 24px;
+  background: var(--c-overlay);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+/* 实心卡片的遮罩压得更深，否则浅色背景下卡片和页面糊成一片 */
+.modal-mask-scrim {
+  background: var(--c-scrim);
+}
+
+/* 面板级阻断层：只盖住所在容器（终端面板），不是整窗模态。底色沿用终端里
+   那层浅色薄雾，压住终端内容但还能看出下面连的是哪台机器 */
+.modal-mask-pane {
+  position: absolute;
+  background: rgba(238, 242, 248, 0.6);
+}
+
+.modal-card {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.modal-card-glass {
+  background: var(--glass-bg-elevated);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+  backdrop-filter: var(--glass-blur-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border), var(--shadow-float);
+}
+
+.modal-card-solid {
+  background: var(--c-bg-surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-dialog);
+}
+
+/* 圆角比默认大一档：字段多或字数少的弹窗看起来更轻。写在两种表皮之后，
+   同特异性靠顺序覆盖 */
+.modal-card-round {
+  border-radius: var(--r-xl);
+}

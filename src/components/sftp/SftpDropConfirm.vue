@@ -7,6 +7,7 @@
 import { computed } from "vue";
 import { fmtSize } from "../../store";
 import type { PendingDrop } from "./useDragUpload";
+import ModalDialog from "../common/ModalDialog.vue";
 
 const props = defineProps<{
   pending: PendingDrop;
@@ -25,9 +26,14 @@ const total = computed(() => files.value.reduce((s, i) => s + i.size, 0));
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="cf-mask" @click.self="emit('cancel')">
-      <div class="cf">
+  <ModalDialog
+    :open="true"
+    :z-index="120"
+    class="cf"
+    aria-label="确认上传到远端"
+    teleport
+    @close="emit('cancel')"
+  >
         <div class="cf-head">
           <span class="cf-title">确认上传到远端</span>
         </div>
@@ -64,7 +70,5 @@ const total = computed(() => files.value.reduce((s, i) => s + i.size, 0));
             上传 {{ valid.length }} 项
           </button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </ModalDialog>
 </template>

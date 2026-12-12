@@ -3,7 +3,7 @@ import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Plus, X } from "lucide-vue-next";
-import { store, closeTab, selectTab } from "../store";
+import { store, closeTab, moveTab, selectTab } from "../store";
 
 // 在纯浏览器环境（如 vite 预览）下 window API 不存在，避免模块顶层崩溃
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -64,6 +64,36 @@ watch(
       ?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
   }
 );
+
+/* ---------------- 拖动标签换位：源下标 + 当前悬停的目标下标 ---------------- */
+const dragFrom = ref<number | null>(null);
+const dragOver = ref<number | null>(null);
+
+function startDrag(e: DragEvent, i: number) {
+  dragFrom.value = i;
+  if (!e.dataTransfer) return;
+  e.dataTransfer.effectAllowed = "move";
+  // WebView2 里不写一条数据，dragstart 不算成立
+  e.dataTransfer.setData("text/plain", store.tabs[i].id);
+}
+
+function overTab(e: DragEvent, i: number) {
+  if (dragFrom.value === null || dragFrom.value === i) return;
+  e.preventDefault();
+  dragOver.value = i;
+}
+
+function dropTab(i: number) {
+  const from = dragFrom.value;
+  dragFrom.value = null;
+  dragOver.value = null;
+  if (from !== null) moveTab(from, i);
+}
+
+function endDrag() {
+  dragFrom.value = null;
+  dragOver.value = null;
+}
 </script>
 
 <template>
@@ -101,11 +131,22 @@ watch(
 
     <nav ref="tabsRef" class="tabs" @wheel="onTabsWheel">
       <div
-        v-for="t in store.tabs"
+        v-for="(t, i) in store.tabs"
         :key="t.id"
         class="tab"
-        :class="{ 'tab-active': t.id === store.activeTab }"
+        :class="{
+          'tab-active': t.id === store.activeTab,
+          'tab-drag': dragFrom === i,
+          'tab-over': dragOver === i,
+        }"
+        draggable="true"
         @click="selectTab(t.id)"
+        @mousedown.middle.prevent="closeTab(t.id)"
+        @dragstart="startDrag($event, i)"
+        @dragover="overTab($event, i)"
+        @dragleave="dragOver = null"
+        @drop.prevent="dropTab(i)"
+        @dragend="endDrag"
       >
         <span class="dot" :class="t.status === 'online' ? 'dot-online' : 'dot-offline'"></span>
         <span class="tab-name ellipsis">{{ t.name }}</span>
@@ -235,6 +276,13 @@ watch(
 .tab-name {
   font-size: var(--fs-12);
   flex: 1 1 auto;
+}
+/* 拖动换位：被拖的那颗半透明，落点用一条左侧强调线提示 */
+.tab-drag {
+  opacity: 0.45;
+}
+.tab-over {
+  box-shadow: inset 2px 0 0 var(--c-accent);
 }
 .tab-close {
   display: flex;

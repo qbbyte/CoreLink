@@ -5,6 +5,7 @@
  */
 
 import { store } from "../../store";
+import ModalDialog from "../common/ModalDialog.vue";
 
 const emit = defineEmits<{
   skip: [];
@@ -16,9 +17,14 @@ const conflicts = () => store.sftp.pendingUpload?.conflicts ?? [];
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="store.sftp.pendingUpload" class="cf-mask" @click.self="emit('close')">
-      <div class="cf">
+  <ModalDialog
+    :open="!!store.sftp.pendingUpload"
+    :z-index="120"
+    class="cf"
+    aria-label="远端已存在同名文件"
+    teleport
+    @close="emit('close')"
+  >
         <div class="cf-head">
           <span class="cf-title">远端已存在同名文件</span>
         </div>
@@ -36,7 +42,5 @@ const conflicts = () => store.sftp.pendingUpload?.conflicts ?? [];
           <button class="mini-btn" @click="emit('skip')">跳过同名</button>
           <button class="mini-btn danger" @click="emit('overwrite')">全部覆盖</button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+  </ModalDialog>
 </template>

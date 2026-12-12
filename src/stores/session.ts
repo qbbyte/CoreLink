@@ -193,6 +193,37 @@ export function selectTab(id: string) {
   clearSysStats();
 }
 
+/**
+ * 按当前顺序前后切标签，到头绕回去。
+ *
+ * 切标签意味着要看终端，所以顺手把工作区切回终端视图 —— 否则在主机库里
+ * 按 Ctrl+Tab，标签换了却还停在主机库，看着像没反应。
+ */
+export function cycleTab(step: number) {
+  const tabs = store.tabs;
+  if (!tabs.length) return;
+  const i = tabs.findIndex((t) => t.id === store.activeTab);
+  const next = tabs[(Math.max(i, 0) + step + tabs.length) % tabs.length];
+  store.ui.workView = "terminal";
+  selectTab(next.id);
+}
+
+/** 直达第 N 个标签（0 基）；超出范围什么都不做，不循环 */
+export function jumpTab(index: number) {
+  const t = store.tabs[index];
+  if (!t) return;
+  store.ui.workView = "terminal";
+  selectTab(t.id);
+}
+
+/** 拖动标签换位置：只改显示顺序，连接与状态都挂在 id 上，不受影响 */
+export function moveTab(from: number, to: number) {
+  const tabs = store.tabs;
+  if (from === to || from < 0 || to < 0 || from >= tabs.length || to >= tabs.length) return;
+  const [moved] = tabs.splice(from, 1);
+  tabs.splice(to, 0, moved);
+}
+
 // ---------------------------------------------------------------- 分屏
 
 /** 分屏第二块终端的连接键：不占 `tabs`，但能单独记自己的连接状态 */

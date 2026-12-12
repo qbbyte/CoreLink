@@ -7,7 +7,7 @@
  * 不覆盖本机会话 —— 外来的默认值盖掉已经用熟的记录是纯损失。
  */
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, Check, Download, FileKey2, Upload, X } from "lucide-vue-next";
 import { localReadText, localWriteText } from "../api/local";
@@ -22,6 +22,8 @@ import {
   type BundleCredential,
 } from "../utils/bundle";
 import { errText } from "../utils/error";
+import { groupTree, isInside, normalizeGroup, type GroupNode } from "../utils/groups";
+import ModalDialog from "./common/ModalDialog.vue";
 
 /** 导出时连密码一起带走的会话上限：口令太大用户也记不住，这里只是提示 */
 const MIN_PASS = 8;
@@ -38,15 +40,78 @@ const pickedFile = ref("");
 const imported = ref("");
 
 const isExport = computed(() => mode.value === "export");
-const savedCount = computed(() => store.sessions.filter((s) => s.savePassword).length);
+
+/**
+ * 导出范围：被显式勾掉的分组路径。空集 = 整库导出。
+ *
+ * 记「排除了谁」而不是「勾了谁」：默认全导，新建的分组自然也在范围内，
+ * 只有用户主动勾掉的才会留在包外。
+ */
+const excluded = ref<Set<string>>(new Set());
+
+interface ScopeRow {
+  path: string;
+  label: string;
+  depth: number;
+  /** 直接挂在这一层的会话数，父级不累加子目录 */
+  own: number;
+}
+
+/** 分组树按先序拍平：勾父级等于连子目录一起勾，比下拉列表好扫 */
+function flattenScope(nodes: GroupNode[], out: ScopeRow[]) {
+  for (const n of nodes) {
+    // total 为 0 的是手动建的空目录，导出它没有意义
+    if (n.total === 0) continue;
+    out.push({ path: n.path, label: n.name, depth: n.depth, own: n.own });
+    flattenScope(n.children, out);
+  }
+}
+
+const scopeRows = computed(() => {
+  const out: ScopeRow[] = [];
+  flattenScope(groupTree(store.sessions, store.emptyGroups, store.groupOrder), out);
+  return out;
+});
+
+/**
+ * 勾选一行时把子孙一起勾/取消。
+ *
+ * 只看每一行自己的状态、不做「父级勾着子级跟着亮」的继承 —— 继承一旦加上，
+ * 「父级勾着但想去掉其中一层子目录」就没法表达了。
+ */
+function toggleScope(path: string, on: boolean) {
+  const next = new Set(excluded.value);
+  const targets = path
+    ? [path, ...scopeRows.value.filter((r) => isInside(r.path, path)).map((r) => r.path)]
+    : [""];
+  for (const p of targets) {
+    if (on) next.delete(p);
+    else next.add(p);
+  }
+  excluded.value = next;
+}
+
+function onScopeChange(e: Event, path: string) {
+  toggleScope(path, (e.target as HTMLInputElement).checked);
+}
+
+/** 本次真正会写进包里的会话 */
+const exportSessions = computed(() =>
+  store.sessions.filter((s) => !excluded.value.has(normalizeGroup(s.group ?? "")))
+);
+
+const savedCount = computed(() => exportSessions.value.filter((s) => s.savePassword).length);
 const canSubmit = computed(() => {
   if (busy.value) return false;
+  // 全勾掉就没有可导的东西，别让用户先设两遍口令再被拒
+  if (isExport.value && !exportSessions.value.length) return false;
   if (pass.value.length < MIN_PASS) return false;
   if (isExport.value) return pass.value === pass2.value;
   return !!pickedFile.value;
 });
 
 function reset() {
+  excluded.value = new Set();
   pass.value = "";
   pass2.value = "";
   withCreds.value = false;
@@ -83,13 +148,13 @@ async function doExport() {
     const creds: BundleCredential[] = [];
     if (withCreds.value) {
       // 密码在系统凭据库里，只能逐个取；取不到的跳过，不让整次导出失败
-      for (const s of store.sessions) {
+      for (const s of exportSessions.value) {
         if (!s.savePassword) continue;
         const password = await loadCredential(s);
         if (password) creds.push({ host: s.host, port: s.port, user: s.user, password });
       }
     }
-    const text = await encryptBundle(buildPayload(store.sessions, creds), pass.value);
+    const text = await encryptBundle(buildPayload(exportSessions.value, creds), pass.value);
     await localWriteText(path, text);
     done.value = path;
     pass.value = "";
@@ -177,26 +242,21 @@ function submit() {
   if (isExport.value) void doExport();
   else void doImport();
 }
-
-function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape" && store.ui.bundleOpen) {
-    e.stopPropagation();
-    close();
-  }
-}
-
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
-  <div v-if="store.ui.bundleOpen" class="bd-mask" @click.self="close">
-    <div class="bd" role="dialog" aria-modal="true">
+  <ModalDialog
+    :open="!!store.ui.bundleOpen"
+    width="480px"
+    :aria-label="isExport ? '导出会话包' : '导入会话包'"
+    :z-index="110"
+    @close="close"
+  >
       <header class="bd-head">
         <FileKey2 :size="15" :stroke-width="1.5" class="bd-ico" />
         <span class="bd-title">{{ isExport ? "导出会话包" : "导入会话包" }}</span>
         <span class="bd-sub">
-          {{ isExport ? `${store.sessions.length} 个会话` : "AES-256-GCM · PBKDF2" }}
+          {{ isExport ? `${exportSessions.length} 个会话` : "AES-256-GCM · PBKDF2" }}
         </span>
         <button class="close" title="关闭（Esc）" @click="close">
           <X :size="15" :stroke-width="1.5" />
@@ -211,6 +271,27 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
               : "选择一个会话包，输入导出时设的口令。已存在的主机会跳过，不会覆盖本机记录。"
           }}
         </p>
+
+        <div v-if="isExport" class="field">
+          <span class="label">范围</span>
+          <div class="scope">
+            <label
+              v-for="r in scopeRows"
+              :key="r.path || '__ungrouped'"
+              class="scope-row"
+              :style="{ paddingLeft: `${r.depth * 12 + 8}px` }"
+            >
+              <input
+                type="checkbox"
+                :checked="!excluded.has(r.path)"
+                @change="onScopeChange($event, r.path)"
+              />
+              <span class="scope-name ellipsis">{{ r.label }}</span>
+              <span class="scope-count">{{ r.own }}</span>
+            </label>
+            <p v-if="!scopeRows.length" class="scope-empty hint">还没有会话，先建一台再导出。</p>
+          </div>
+        </div>
 
         <label v-if="!isExport" class="field">
           <span class="label">文件</span>
@@ -287,36 +368,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
           {{ busy ? "处理中…" : isExport ? "加密导出" : "解密并导入" }}
         </button>
       </footer>
-    </div>
-  </div>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.bd-mask {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--c-overlay);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  z-index: 110;
-}
-
-.bd {
-  width: 480px;
-  max-width: calc(100vw - 48px);
-  display: flex;
-  flex-direction: column;
-  background: var(--glass-bg-elevated);
-  -webkit-backdrop-filter: var(--glass-blur-strong);
-  backdrop-filter: var(--glass-blur-strong);
-  border-radius: var(--r-lg);
-  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border), var(--shadow-float);
-  overflow: hidden;
-}
-
+/* 外壳（遮罩、卡片、Esc、焦点圈定）走 components/common/ModalDialog.vue，这里只留内部布局 */
 .bd-head {
   display: flex;
   align-items: center;
@@ -356,6 +412,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 }
 
 .bd-body {
+  /* 卡片有 max-height：窗口矮时正文自己滚，底部按钮才不会被顶出视野 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
@@ -391,6 +451,43 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
   outline: none;
   border-color: var(--c-accent);
   box-shadow: 0 0 0 3px var(--c-accent-soft);
+}
+
+.scope {
+  /* 分组多时列表自己滚，不把下面的口令框和按钮顶出卡片 */
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 3px 0;
+  border: 1px solid var(--c-field-border);
+  border-radius: var(--r-sm);
+  background: var(--c-field-bg);
+}
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  padding-right: 8px;
+  font-size: var(--fs-12);
+  color: var(--c-text-secondary);
+  cursor: pointer;
+}
+.scope-row:hover {
+  background: var(--c-bg-hover);
+}
+.scope-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.scope-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-11);
+  color: var(--c-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.scope-empty {
+  margin: 0;
+  padding: 3px 8px;
 }
 
 .file-row {
@@ -481,6 +578,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 }
 
 .bd-foot {
+  flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
   gap: var(--s-2);

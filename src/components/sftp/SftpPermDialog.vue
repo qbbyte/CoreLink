@@ -7,11 +7,12 @@
  * 服务端报错原样显示，不做「假装成功」。
  */
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { Lock, X } from "lucide-vue-next";
 import { applyRemoteAttrs, fetchRemoteAttrs } from "../../store";
 import type { RemoteAttrs } from "../../types";
 import { errText } from "../../utils/error";
+import ModalDialog from "../common/ModalDialog.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -132,14 +133,6 @@ async function submit() {
   }
 }
 
-function onKey(ev: KeyboardEvent) {
-  if (!props.open) return;
-  if (ev.key === "Escape") {
-    ev.stopPropagation();
-    emit("close");
-  }
-}
-
 watch(
   () => props.open,
   (o) => {
@@ -147,15 +140,18 @@ watch(
   },
   { immediate: true }
 );
-
-onMounted(() => window.addEventListener("keydown", onKey, true));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="props.open" class="pd-mask" @mousedown.self="emit('close')">
-      <div class="pd">
+  <ModalDialog
+    :open="props.open"
+    width="420px"
+    aria-label="权限与属主"
+    :z-index="110"
+    mask-trigger="mousedown"
+    teleport
+    @close="emit('close')"
+  >
         <header class="pd-head">
           <Lock class="pd-ico" :size="14" :stroke-width="1.5" />
           <span class="pd-title">权限与属主</span>
@@ -245,37 +241,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
             应用
           </button>
         </footer>
-      </div>
-    </div>
-  </Teleport>
+  </ModalDialog>
 </template>
 
 <style scoped>
-.pd-mask {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--c-overlay);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
-  z-index: 110;
-}
-
-.pd {
-  width: 420px;
-  max-width: calc(100vw - 48px);
-  display: flex;
-  flex-direction: column;
-  background: var(--glass-bg-elevated);
-  -webkit-backdrop-filter: var(--glass-blur-strong);
-  backdrop-filter: var(--glass-blur-strong);
-  border-radius: var(--r-lg);
-  box-shadow: var(--rim-inset), 0 0 0 1px var(--glass-border), var(--shadow-float);
-  overflow: hidden;
-}
-
+/* 外壳（遮罩、卡片、Esc、焦点圈定）走 components/common/ModalDialog.vue，这里只留内部布局 */
 .pd-head {
   display: flex;
   align-items: center;
@@ -316,6 +286,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 }
 
 .pd-body {
+  /* 卡片有 max-height：窗口矮时正文自己滚，底部按钮才不会被顶出视野 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
@@ -489,6 +463,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 }
 
 .pd-foot {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: var(--s-2);

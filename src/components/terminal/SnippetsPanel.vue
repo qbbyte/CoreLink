@@ -20,11 +20,15 @@ import {
   store,
   useSnippet,
 } from "../../store";
+import { useFocusTrap } from "../../composables/useFocusTrap";
 
 /** 正在编辑的条目；`id` 为空表示新增 */
 const draft = reactive({ id: "", name: "", command: "" });
 const editing = ref(false);
 const q = ref("");
+/** 面板只在打开时挂载，圈定始终生效；关闭后焦点回到终端 */
+const snEl = ref<HTMLElement | null>(null);
+useFocusTrap(snEl, () => true);
 
 const tab = computed(() => store.ui.snippetTab);
 
@@ -98,7 +102,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 <template>
   <Teleport to="body">
     <div class="sn-mask" @click.self="close" @contextmenu.prevent>
-      <div class="sn" role="dialog" aria-modal="true">
+      <div ref="snEl" class="sn" role="dialog" aria-modal="true">
         <header class="sn-head">
           <Zap :size="14" :stroke-width="1.5" />
           <span class="sn-title">快捷命令</span>

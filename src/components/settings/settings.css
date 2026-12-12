@@ -7,25 +7,10 @@
  */
 
 /* ---------------- 弹窗外壳 ---------------- */
-.sd-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  background: var(--c-scrim);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-}
-
+/* 遮罩、卡片底、圆角、投影、层级走 components/common/ModalDialog.vue，
+   这里只留排布差异：左栏 + 内容区横向排布，与默认的纵向卡片相反 */
 .sd {
-  width: 760px;
-  height: 600px;
-  display: flex;
-  overflow: hidden;
-  background: var(--c-bg-surface);
-  border-radius: 14px;
-  box-shadow: var(--shadow-dialog);
+  flex-direction: row;
 }
 
 /* ---------------- 左栏 ---------------- */

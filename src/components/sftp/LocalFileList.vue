@@ -87,8 +87,11 @@ function up() {
         :key="e.path"
         class="lrow"
         :class="{ on: isOn(e.path) }"
+        tabindex="0"
         @click="toggle(e)"
+        @focus="!isOn(e.path) && toggle(e)"
         @dblclick="open(e)"
+        @keydown.enter.self="open(e)"
       >
         <component
           :is="e.dir ? Folder : File"
